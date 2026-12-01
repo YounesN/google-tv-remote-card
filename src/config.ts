@@ -1,6 +1,6 @@
 import { APP_LOGOS } from "./app-logos";
 import { APPS, BUTTONS, DEFAULT_APPS, MEDIA_BUTTONS } from "./presets";
-import type { AppRef, ButtonRef, DeviceConfig, RowConfig, GoogleTvRemoteCardConfig } from "./types";
+import type { AppRef, ButtonRef, DeviceConfig, DpadCorner, RowConfig, GoogleTvRemoteCardConfig } from "./types";
 
 export interface ResolvedButton {
   key: string;
@@ -27,7 +27,7 @@ export interface ResolvedApp {
 
 export type ResolvedRow =
   | { type: "buttons"; buttons: ResolvedButton[] }
-  | { type: "dpad"; back_button: boolean }
+  | { type: "dpad"; corners: Partial<Record<DpadCorner, ResolvedButton>> }
   | { type: "volume_slider" }
   | { type: "volume_buttons" }
   | { type: "apps"; apps: ResolvedApp[]; center: boolean };
@@ -90,11 +90,37 @@ function flag(value: unknown, name: string): boolean {
   return value;
 }
 
+export const DPAD_CORNERS: DpadCorner[] = ["top_left", "top_right", "bottom_left", "bottom_right"];
+
+/** Corner buttons when none are set: Back in the upper left. */
+export const DEFAULT_DPAD_CORNERS: Partial<Record<DpadCorner, string>> = { top_left: "back" };
+
+function resolveDpad(value: unknown): ResolvedRow {
+  if (value === true || value === null || value === undefined) {
+    value = DEFAULT_DPAD_CORNERS;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`dpad must be true or corner buttons (top_left, top_right, bottom_left, bottom_right), got ${JSON.stringify(value)}.`);
+  }
+  const unknown = Object.keys(value as object).filter((k) => !DPAD_CORNERS.includes(k as DpadCorner));
+  if (unknown.length) {
+    throw new Error(`Unknown dpad corner "${unknown[0]}". Valid corners: ${DPAD_CORNERS.join(", ")}.`);
+  }
+  const corners: Partial<Record<DpadCorner, ResolvedButton>> = {};
+  DPAD_CORNERS.forEach((corner, i) => {
+    const ref = (value as Record<string, unknown>)[corner];
+    if (ref === undefined || ref === null || ref === false || ref === "none") return;
+    const button = resolveButton(ref as ButtonRef, i);
+    corners[corner] = { ...button, key: button.key.startsWith("custom-") ? `corner-${i}` : button.key };
+  });
+  return { type: "dpad", corners };
+}
+
 export function resolveRow(row: RowConfig): ResolvedRow {
   if (typeof row === "string") {
     switch (row) {
       case "dpad":
-        return { type: "dpad", back_button: true };
+        return resolveDpad(true);
       case "volume":
       case "volume_buttons":
         return { type: "volume_buttons" };
@@ -112,7 +138,7 @@ export function resolveRow(row: RowConfig): ResolvedRow {
   if (Array.isArray(row)) return buttonRow(row);
   if (row && typeof row === "object") {
     if ("buttons" in row) return buttonRow(row.buttons ?? []);
-    if ("dpad" in row) return { type: "dpad", back_button: flag(row.back_button, "back_button") };
+    if ("dpad" in row) return resolveDpad(row.dpad);
     if ("volume" in row) {
       if (row.volume === "slider") return { type: "volume_slider" };
       if (row.volume === "buttons" || row.volume == null) return { type: "volume_buttons" };

@@ -48,8 +48,13 @@ export type RowConfig =
   | { volume: "buttons" | "slider" }
   /** `center: false` lines the apps up from the left instead of centering them. */
   | { apps: AppRef[]; center?: boolean }
-  /** `back_button: false` hides the Back button in the D-pad's upper-left corner. */
-  | { dpad: true | null; back_button?: boolean };
+  /** `dpad: true`, or the buttons to put in the clickpad's corners. */
+  | { dpad: true | null | DpadCorners };
+
+export type DpadCorner = "top_left" | "top_right" | "bottom_left" | "bottom_right";
+
+/** A button for each corner around the clickpad. `none` (or empty) leaves a corner empty. */
+export type DpadCorners = Partial<Record<DpadCorner, ButtonRef | false | null>>;
 
 /** One TV or streaming box the card can control. */
 export interface DeviceConfig {
