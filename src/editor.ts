@@ -7,11 +7,11 @@ import type { DeviceConfig, GoogleTvRemoteCardConfig, HomeAssistant, RowConfig }
 /** A row as the visual editor sees it. */
 type EditorRow =
   | { type: "buttons"; buttons: string[] }
-  | { type: "dpad" }
+  | { type: "dpad"; back_button: boolean }
   | { type: "volume_buttons" }
   | { type: "volume_slider" }
   | { type: "media" }
-  | { type: "apps"; apps: string[] }
+  | { type: "apps"; apps: string[]; center: boolean }
   /** A row with custom buttons or apps. Kept as written, edited in YAML. */
   | { type: "custom"; raw: RowConfig };
 
@@ -32,7 +32,7 @@ export function toEditorRow(row: RowConfig): EditorRow {
   if (typeof row === "string") {
     switch (row) {
       case "dpad":
-        return { type: "dpad" };
+        return { type: "dpad", back_button: true };
       case "volume":
       case "volume_buttons":
         return { type: "volume_buttons" };
@@ -41,7 +41,7 @@ export function toEditorRow(row: RowConfig): EditorRow {
       case "media":
         return { type: "media" };
       case "apps":
-        return { type: "apps", apps: [...DEFAULT_APPS] };
+        return { type: "apps", apps: [...DEFAULT_APPS], center: true };
       default:
         return { type: "buttons", buttons: [row] };
     }
@@ -49,10 +49,12 @@ export function toEditorRow(row: RowConfig): EditorRow {
   if (isStringList(row)) return { type: "buttons", buttons: [...row] };
   if (row && typeof row === "object" && !Array.isArray(row)) {
     if ("buttons" in row && isStringList(row.buttons)) return { type: "buttons", buttons: [...row.buttons] };
-    if ("dpad" in row) return { type: "dpad" };
+    if ("dpad" in row && (row.back_button == null || typeof row.back_button === "boolean")) {
+      return { type: "dpad", back_button: row.back_button !== false };
+    }
     if ("volume" in row) return { type: row.volume === "slider" ? "volume_slider" : "volume_buttons" };
-    if ("apps" in row && (row.apps == null || isStringList(row.apps))) {
-      return { type: "apps", apps: [...(row.apps ?? DEFAULT_APPS)] };
+    if ("apps" in row && (row.apps == null || isStringList(row.apps)) && (row.center == null || typeof row.center === "boolean")) {
+      return { type: "apps", apps: [...(row.apps ?? DEFAULT_APPS)], center: row.center !== false };
     }
   }
   return { type: "custom", raw: row };
@@ -64,7 +66,7 @@ export function fromEditorRow(row: EditorRow): RowConfig {
     case "buttons":
       return [...row.buttons];
     case "dpad":
-      return "dpad";
+      return row.back_button ? "dpad" : { dpad: true, back_button: false };
     case "volume_buttons":
       return { volume: "buttons" };
     case "volume_slider":
@@ -72,7 +74,7 @@ export function fromEditorRow(row: EditorRow): RowConfig {
     case "media":
       return "media";
     case "apps":
-      return { apps: [...row.apps] };
+      return row.center ? { apps: [...row.apps] } : { apps: [...row.apps], center: false };
     case "custom":
       return row.raw;
   }
@@ -83,7 +85,9 @@ function defaultRowOfType(type: EditorRow["type"]): EditorRow {
     case "buttons":
       return { type: "buttons", buttons: ["power", "home", "back"] };
     case "apps":
-      return { type: "apps", apps: [...DEFAULT_APPS] };
+      return { type: "apps", apps: [...DEFAULT_APPS], center: true };
+    case "dpad":
+      return { type: "dpad", back_button: true };
     case "custom":
       return { type: "buttons", buttons: ["home"] };
     default:
@@ -306,7 +310,11 @@ export class GoogleTvRemoteCardEditor extends LitElement {
             },
           },
         },
+        { name: "center", selector: { boolean: {} } },
       ];
+    }
+    if (row.type === "dpad") {
+      return [typeField, { name: "back_button", selector: { boolean: {} } }];
     }
     return [typeField];
   }
@@ -343,7 +351,13 @@ export class GoogleTvRemoteCardEditor extends LitElement {
               .data=${row}
               .schema=${this._rowSchema(row)}
               .computeLabel=${(s: { name: string }) =>
-                ({ type: "Row type", buttons: "Buttons (in order)", apps: "Apps (in order)" })[s.name] ?? s.name}
+                (({
+                  type: "Row type",
+                  buttons: "Buttons (in order)",
+                  apps: "Apps (in order)",
+                  center: "Center the apps",
+                  back_button: "Back button in the upper-left corner",
+                }) as Record<string, string>)[s.name] ?? s.name}
               @value-changed=${(ev: CustomEvent) => {
                 const v = ev.detail.value;
                 if (v.type !== row.type) {
@@ -351,7 +365,9 @@ export class GoogleTvRemoteCardEditor extends LitElement {
                 } else if (row.type === "buttons") {
                   this._updateRow(index, { type: "buttons", buttons: v.buttons ?? [] });
                 } else if (row.type === "apps") {
-                  this._updateRow(index, { type: "apps", apps: v.apps ?? [] });
+                  this._updateRow(index, { type: "apps", apps: v.apps ?? [], center: v.center !== false });
+                } else if (row.type === "dpad") {
+                  this._updateRow(index, { type: "dpad", back_button: v.back_button !== false });
                 }
               }}
             ></ha-form>`}

@@ -46,8 +46,10 @@ export type RowConfig =
   | ButtonRef[] // a row of buttons
   | { buttons: ButtonRef[] }
   | { volume: "buttons" | "slider" }
-  | { apps: AppRef[] }
-  | { dpad: true | null };
+  /** `center: false` lines the apps up from the left instead of centering them. */
+  | { apps: AppRef[]; center?: boolean }
+  /** `back_button: false` hides the Back button in the D-pad's upper-left corner. */
+  | { dpad: true | null; back_button?: boolean };
 
 /** One TV or streaming box the card can control. */
 export interface DeviceConfig {

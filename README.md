@@ -169,13 +169,32 @@ Each entry in `rows` is one row of the remote:
 | Row | What it shows |
 | --- | --- |
 | `[power, source, home, back]` | A row with any buttons you list (see [Buttons](#buttons)). |
-| `dpad` | The round clickpad: up, down, left, right and OK. |
+| `dpad` | The round clickpad: up, down, left, right and OK, with a Back button in its upper-left corner. |
 | `volume: buttons` | Volume down, mute and volume up in one pill. Shorthand: `volume`. |
 | `volume: slider` | A volume slider with a mute button. Shorthand: `volume_slider`. |
 | `media` | Rewind, play/pause, fast forward. |
-| `apps: [netflix, youtube]` | App tiles (see [Apps](#apps)). Shorthand `apps` shows the four defaults. |
+| `apps: [netflix, youtube]` | App tiles, centered (see [Apps](#apps)). Shorthand `apps` shows the four defaults. |
 | `buttons: [...]` | Same as a plain list. Handy when mixing in custom buttons. |
 | `power` (any button name) | That single button on its own row. |
+
+#### Row options
+
+Two rows have an on/off option. Both are on by default, and both can also be switched in the visual editor.
+
+<img src="docs/preview-row-options.png" alt="Default row options (left) and both turned off (right)" width="560">
+
+| Row | Option | Default | Effect |
+| --- | --- | --- | --- |
+| `dpad` | `back_button` | `true` | Set to `false` to hide the Back button in the clickpad's upper-left corner. |
+| `apps` | `center` | `true` | Set to `false` to line the apps up from the left instead of centering them. |
+
+```yaml
+rows:
+  - dpad: true
+    back_button: false
+  - apps: [netflix, youtube, plex]
+    center: false
+```
 
 ### Example
 

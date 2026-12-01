@@ -27,10 +27,10 @@ export interface ResolvedApp {
 
 export type ResolvedRow =
   | { type: "buttons"; buttons: ResolvedButton[] }
-  | { type: "dpad" }
+  | { type: "dpad"; back_button: boolean }
   | { type: "volume_slider" }
   | { type: "volume_buttons" }
-  | { type: "apps"; apps: ResolvedApp[] };
+  | { type: "apps"; apps: ResolvedApp[]; center: boolean };
 
 export const DEFAULT_ROWS: RowConfig[] = [
   ["power", "source", "home", "back"],
@@ -83,11 +83,18 @@ const buttonRow = (refs: ButtonRef[]): ResolvedRow => {
   return { type: "buttons", buttons: refs.map(resolveButton) };
 };
 
+/** Reads an on/off row option that defaults to on. */
+function flag(value: unknown, name: string): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== "boolean") throw new Error(`${name} must be true or false, got ${JSON.stringify(value)}.`);
+  return value;
+}
+
 export function resolveRow(row: RowConfig): ResolvedRow {
   if (typeof row === "string") {
     switch (row) {
       case "dpad":
-        return { type: "dpad" };
+        return { type: "dpad", back_button: true };
       case "volume":
       case "volume_buttons":
         return { type: "volume_buttons" };
@@ -96,7 +103,7 @@ export function resolveRow(row: RowConfig): ResolvedRow {
       case "media":
         return buttonRow(MEDIA_BUTTONS);
       case "apps":
-        return { type: "apps", apps: DEFAULT_APPS.map(resolveApp) };
+        return { type: "apps", apps: DEFAULT_APPS.map(resolveApp), center: true };
       default:
         // A single built-in button on its own row.
         return buttonRow([row]);
@@ -105,7 +112,7 @@ export function resolveRow(row: RowConfig): ResolvedRow {
   if (Array.isArray(row)) return buttonRow(row);
   if (row && typeof row === "object") {
     if ("buttons" in row) return buttonRow(row.buttons ?? []);
-    if ("dpad" in row) return { type: "dpad" };
+    if ("dpad" in row) return { type: "dpad", back_button: flag(row.back_button, "back_button") };
     if ("volume" in row) {
       if (row.volume === "slider") return { type: "volume_slider" };
       if (row.volume === "buttons" || row.volume == null) return { type: "volume_buttons" };
@@ -114,7 +121,7 @@ export function resolveRow(row: RowConfig): ResolvedRow {
     if ("apps" in row) {
       const apps = row.apps ?? DEFAULT_APPS;
       if (!Array.isArray(apps) || !apps.length) throw new Error("apps must be a non-empty list.");
-      return { type: "apps", apps: apps.map(resolveApp) };
+      return { type: "apps", apps: apps.map(resolveApp), center: flag(row.center, "center") };
     }
   }
   throw new Error(`Couldn't understand row: ${JSON.stringify(row)}`);
