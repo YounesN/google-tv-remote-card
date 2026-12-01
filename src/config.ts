@@ -92,8 +92,8 @@ function flag(value: unknown, name: string): boolean {
 
 export const DPAD_CORNERS: DpadCorner[] = ["top_left", "top_right", "bottom_left", "bottom_right"];
 
-/** Corner buttons when none are set: Back in the upper left. */
-export const DEFAULT_DPAD_CORNERS: Partial<Record<DpadCorner, string>> = { top_left: "back" };
+/** Corner buttons when none are set: none. Users add the ones they want. */
+export const DEFAULT_DPAD_CORNERS: Partial<Record<DpadCorner, string>> = {};
 
 function resolveDpad(value: unknown): ResolvedRow {
   if (value === true || value === null || value === undefined) {

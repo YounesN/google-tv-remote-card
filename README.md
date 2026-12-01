@@ -169,7 +169,7 @@ Each entry in `rows` is one row of the remote:
 | Row | What it shows |
 | --- | --- |
 | `[power, source, home, back]` | A row with any buttons you list (see [Buttons](#buttons)). |
-| `dpad` | The round clickpad: up, down, left, right and OK, with Back in its upper-left corner. See [D-pad corners](#d-pad-corners). |
+| `dpad` | The round clickpad: up, down, left, right and OK. Optional buttons can go in its corners, see [D-pad corners](#d-pad-corners). |
 | `volume: buttons` | Volume down, mute and volume up in one pill. Shorthand: `volume`. |
 | `volume: slider` | A volume slider with a mute button. Shorthand: `volume_slider`. |
 | `media` | Rewind, play/pause, fast forward. |
@@ -177,11 +177,11 @@ Each entry in `rows` is one row of the remote:
 | `buttons: [...]` | Same as a plain list. Handy when mixing in custom buttons. |
 | `power` (any button name) | That single button on its own row. |
 
-<img src="docs/preview-row-options.png" alt="The default D-pad, a D-pad with a button in every corner, and a D-pad with no corner buttons and left-aligned apps" width="720">
+<img src="docs/preview-row-options.png" alt="The default D-pad, a D-pad with a button in every corner, and a D-pad with Back in one corner and left-aligned apps" width="720">
 
 #### D-pad corners
 
-The clickpad has room for a small button in each of its four corners. By default the upper-left corner has Back and the others are empty. To choose your own, list the corners you want under `dpad`. Only the corners you list get a button.
+The clickpad has room for a small button in each of its four corners: `top_left`, `top_right`, `bottom_left` and `bottom_right`. They're empty by default. To add buttons, list the corners you want under `dpad`.
 
 ```yaml
 rows:
@@ -192,14 +192,7 @@ rows:
       bottom_right: settings
 ```
 
-| Corner | Default |
-| --- | --- |
-| `top_left` | `back` |
-| `top_right` | empty |
-| `bottom_left` | empty |
-| `bottom_right` | empty |
-
-Each corner takes any [button name](#buttons) or a [custom button](#custom-buttons). Use `dpad: {}` for a clickpad with no corner buttons at all. Corners can also be picked in the visual editor.
+Each corner takes any [button name](#buttons) or a [custom button](#custom-buttons). Corners you leave out stay empty, so `dpad: { top_left: back }` adds just a Back button. Corners can also be picked in the visual editor.
 
 #### Centered apps
 
