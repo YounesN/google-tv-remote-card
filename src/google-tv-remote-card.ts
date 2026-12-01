@@ -1,11 +1,11 @@
 import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
-import { resolveDevices, resolveRows, type ResolvedApp, type ResolvedButton, type ResolvedRow } from "./config";
+import { DPAD_CORNERS, resolveDevices, resolveRows, type ResolvedApp, type ResolvedButton, type ResolvedRow } from "./config";
 import { BUTTONS } from "./presets";
 import "./editor";
-import type { DeviceConfig, HomeAssistant, GoogleTvRemoteCardConfig } from "./types";
+import type { DeviceConfig, DpadCorner, HomeAssistant, GoogleTvRemoteCardConfig } from "./types";
 
-export const CARD_VERSION = "0.4.2";
+export const CARD_VERSION = "0.5.0";
 
 console.info(
   `%c GOOGLE-TV-REMOTE-CARD %c v${CARD_VERSION} `,
@@ -182,13 +182,19 @@ export class GoogleTvRemoteCard extends LitElement {
     `;
   }
 
-  private _renderDpad(): TemplateResult {
+  private _renderDpad(corners: Partial<Record<DpadCorner, ResolvedButton>>): TemplateResult {
     const b = (key: string): ResolvedButton => ({ key, ...BUTTONS[key] });
     return html`
-      <div class="clickpad">
-        ${this._renderButton(b("up"), "pad pad-up")} ${this._renderButton(b("left"), "pad pad-left")}
-        ${this._renderButton(b("right"), "pad pad-right")} ${this._renderButton(b("down"), "pad pad-down")}
-        ${this._renderButton(b("ok"), "pad-ok")}
+      <div class="dpad">
+        ${DPAD_CORNERS.map((corner) => {
+          const button = corners[corner];
+          return button ? this._renderButton(button, `corner corner-${corner.replace("_", "-")}`) : nothing;
+        })}
+        <div class="clickpad">
+          ${this._renderButton(b("up"), "pad pad-up")} ${this._renderButton(b("left"), "pad pad-left")}
+          ${this._renderButton(b("right"), "pad pad-right")} ${this._renderButton(b("down"), "pad pad-down")}
+          ${this._renderButton(b("ok"), "pad-ok")}
+        </div>
       </div>
     `;
   }
@@ -237,10 +243,10 @@ export class GoogleTvRemoteCard extends LitElement {
     `;
   }
 
-  private _renderApps(apps: ResolvedApp[]): TemplateResult {
+  private _renderApps(apps: ResolvedApp[], center: boolean): TemplateResult {
     const disabled = !this._remoteEntity;
     return html`
-      <div class="apps">
+      <div class="apps ${center ? "centered" : ""}">
         ${apps.map(
           (app) => html`
             <button
@@ -271,13 +277,13 @@ export class GoogleTvRemoteCard extends LitElement {
       case "buttons":
         return html`<div class="row">${row.buttons.map((b) => this._renderButton(b))}</div>`;
       case "dpad":
-        return this._renderDpad();
+        return this._renderDpad(row.corners);
       case "volume_slider":
         return this._renderVolumeSlider();
       case "volume_buttons":
         return this._renderVolumeButtons();
       case "apps":
-        return this._renderApps(row.apps);
+        return this._renderApps(row.apps, row.center);
     }
   }
 
@@ -527,6 +533,32 @@ export class GoogleTvRemoteCard extends LitElement {
     }
 
     /* Apple TV style clickpad: one disc with four directions and a center. */
+    .dpad {
+      position: relative;
+    }
+    /* Optional buttons in the empty space at each corner around the disc. */
+    .dpad .corner {
+      position: absolute;
+      width: 44px;
+      height: 44px;
+      z-index: 1;
+    }
+    .corner-top-left,
+    .corner-top-right {
+      top: 0;
+    }
+    .corner-bottom-left,
+    .corner-bottom-right {
+      bottom: 0;
+    }
+    .corner-top-left,
+    .corner-bottom-left {
+      left: max(0px, calc(50% - 108px - 52px));
+    }
+    .corner-top-right,
+    .corner-bottom-right {
+      right: max(0px, calc(50% - 108px - 52px));
+    }
     .clickpad {
       position: relative;
       width: 216px;
@@ -677,6 +709,15 @@ export class GoogleTvRemoteCard extends LitElement {
       grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
       gap: 14px 4px;
       justify-items: center;
+    }
+    /* Centered: apps wrap like text and every line, including a short last one, is centered. */
+    .apps.centered {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .apps.centered .app {
+      flex: 0 0 72px;
     }
     .app {
       display: flex;

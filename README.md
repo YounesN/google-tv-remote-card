@@ -169,13 +169,47 @@ Each entry in `rows` is one row of the remote:
 | Row | What it shows |
 | --- | --- |
 | `[power, source, home, back]` | A row with any buttons you list (see [Buttons](#buttons)). |
-| `dpad` | The round clickpad: up, down, left, right and OK. |
+| `dpad` | The round clickpad: up, down, left, right and OK, with Back in its upper-left corner. See [D-pad corners](#d-pad-corners). |
 | `volume: buttons` | Volume down, mute and volume up in one pill. Shorthand: `volume`. |
 | `volume: slider` | A volume slider with a mute button. Shorthand: `volume_slider`. |
 | `media` | Rewind, play/pause, fast forward. |
-| `apps: [netflix, youtube]` | App tiles (see [Apps](#apps)). Shorthand `apps` shows the four defaults. |
+| `apps: [netflix, youtube]` | App tiles, centered (see [Apps](#apps) and [Centered apps](#centered-apps)). Shorthand `apps` shows the four defaults. |
 | `buttons: [...]` | Same as a plain list. Handy when mixing in custom buttons. |
 | `power` (any button name) | That single button on its own row. |
+
+<img src="docs/preview-row-options.png" alt="The default D-pad, a D-pad with a button in every corner, and a D-pad with no corner buttons and left-aligned apps" width="720">
+
+#### D-pad corners
+
+The clickpad has room for a small button in each of its four corners. By default the upper-left corner has Back and the others are empty. To choose your own, list the corners you want under `dpad`. Only the corners you list get a button.
+
+```yaml
+rows:
+  - dpad:
+      top_left: back
+      top_right: home
+      bottom_left: menu
+      bottom_right: settings
+```
+
+| Corner | Default |
+| --- | --- |
+| `top_left` | `back` |
+| `top_right` | empty |
+| `bottom_left` | empty |
+| `bottom_right` | empty |
+
+Each corner takes any [button name](#buttons) or a [custom button](#custom-buttons). Use `dpad: {}` for a clickpad with no corner buttons at all. Corners can also be picked in the visual editor.
+
+#### Centered apps
+
+App tiles are centered, including a shorter last line. Add `center: false` to line them up from the left instead. The visual editor has a switch for it too.
+
+```yaml
+rows:
+  - apps: [netflix, youtube, plex]
+    center: false
+```
 
 ### Example
 
