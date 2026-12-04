@@ -3,15 +3,35 @@ import { property, state } from "lit/decorators.js";
 import { DPAD_CORNERS, resolveDevices, resolveRows, type ResolvedApp, type ResolvedButton, type ResolvedRow } from "./config";
 import { BUTTONS } from "./presets";
 import "./editor";
-import type { DeviceConfig, DpadCorner, HomeAssistant, GoogleTvRemoteCardConfig } from "./types";
+import type {
+  DeviceConfig,
+  DpadCorner,
+  GestureDirection,
+  HomeAssistant,
+  GoogleTvRemoteCardConfig,
+} from "./types";
 
 export const CARD_VERSION = "0.5.0";
 
-console.info(
-  `%c GOOGLE-TV-REMOTE-CARD %c v${CARD_VERSION} `,
-  "color: white; background: #4285f4; font-weight: 700;",
-  "color: #4285f4; background: white; font-weight: 700;",
-);
+type GestureRow = Extract<ResolvedRow, { type: "gesture" }>;
+type GestureStart = {
+  pointerId: number;
+  x: number;
+  y: number;
+  centerX: number;
+  centerY: number;
+  size: number;
+};
+
+const OPPOSITE: Record<GestureDirection, GestureDirection> = {
+  up: "down",
+  down: "up",
+  left: "right",
+  right: "left",
+};
+
+/** Share of the pad's side that belongs to the center OK zone. */
+const GESTURE_CENTER_RATIO = 0.18;
 
 export class GoogleTvRemoteCard extends LitElement {
   @property({ attribute: false }) public hass?: HomeAssistant;
@@ -21,6 +41,20 @@ export class GoogleTvRemoteCard extends LitElement {
   @state() private _selected = 0;
   /** Volume the user is dragging to, shown until the TV reports back. */
   @state() private _pendingVolume?: number;
+  /** Whether a finger or pointer is currently down on a gesture pad. */
+  @state() private _gestureActive = false;
+  /** Direction the current gesture will send, used to highlight an arrow. */
+  @state() private _gestureDirection?: GestureDirection;
+  private _gestureStart?: GestureStart;
+  /** True when this gesture already sent a key, so releasing must not tap OK. */
+  private _gestureSent = false;
+  /** Key that a touch is currently over, highlighted while the finger is down. */
+  @state() private _gesturePressed?: GestureDirection | "ok";
+  /** Short-lived highlight for taps and single presses. */
+  @state() private _gestureFlash?: GestureDirection | "ok";
+  private _gestureFlashTimer?: number;
+  private _repeatDelayTimer?: number;
+  private _repeatIntervalTimer?: number;
 
   public setConfig(config: GoogleTvRemoteCardConfig): void {
     if (!config) throw new Error("Invalid configuration");
@@ -31,6 +65,12 @@ export class GoogleTvRemoteCard extends LitElement {
     const saved = this._loadSelection();
     this._selected = saved !== undefined && saved < this._devices.length ? saved : 0;
     this._pendingVolume = undefined;
+    this._resetGesture();
+  }
+
+  public disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this._resetGesture();
   }
 
   /** The device currently shown. */
@@ -55,6 +95,7 @@ export class GoogleTvRemoteCard extends LitElement {
   private _select(index: number): void {
     if (index === this._selected) return;
     this._haptic();
+    this._resetGesture();
     this._selected = index;
     this._pendingVolume = undefined;
     try {
@@ -66,7 +107,7 @@ export class GoogleTvRemoteCard extends LitElement {
 
   public getCardSize(): number {
     const top = (this._showHeader ? 1 : 0) + (this._devices.length > 1 ? 1 : 0);
-    return this._rows.reduce((size, row) => size + (row.type === "dpad" ? 3 : 1), top);
+    return this._rows.reduce((size, row) => size + (row.type === "dpad" || row.type === "gesture" ? 3 : 1), top);
   }
 
   public static getConfigElement(): HTMLElement {
@@ -129,9 +170,9 @@ export class GoogleTvRemoteCard extends LitElement {
     }
   }
 
-  private async _press(button: ResolvedButton): Promise<void> {
+  private async _press(button: ResolvedButton, haptic = true): Promise<void> {
     if (!this.hass || !this._config) return;
-    this._haptic();
+    if (haptic) this._haptic();
     const hass = this.hass;
     const remote = this._remoteEntity;
     await this._call(button.name, async () => {
@@ -195,6 +236,236 @@ export class GoogleTvRemoteCard extends LitElement {
           ${this._renderButton(b("right"), "pad pad-right")} ${this._renderButton(b("down"), "pad pad-down")}
           ${this._renderButton(b("ok"), "pad-ok")}
         </div>
+      </div>
+    `;
+  }
+
+  private _gestureThreshold(size: number): number {
+    return Math.max(18, Math.round(size * 0.12));
+  }
+
+  private _swipeDirection(dx: number, dy: number, size: number): GestureDirection | undefined {
+    if (Math.hypot(dx, dy) < this._gestureThreshold(size)) return undefined;
+    return Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "right" : "left") : dy >= 0 ? "down" : "up";
+  }
+
+  private _sentDirection(direction: GestureDirection, invert: boolean): GestureDirection {
+    return invert ? OPPOSITE[direction] : direction;
+  }
+
+  private _sendKey(direction: GestureDirection, haptic = true): void {
+    void this._press({ key: direction, ...BUTTONS[direction] }, haptic);
+  }
+
+  private _pressDirection(direction: GestureDirection, invert: boolean): void {
+    const key = this._sentDirection(direction, invert);
+    this._sendKey(key);
+    this._flashGesture(key);
+  }
+
+  private _stopRepeat(): void {
+    if (this._repeatDelayTimer !== undefined) {
+      window.clearTimeout(this._repeatDelayTimer);
+      this._repeatDelayTimer = undefined;
+    }
+    if (this._repeatIntervalTimer !== undefined) {
+      window.clearInterval(this._repeatIntervalTimer);
+      this._repeatIntervalTimer = undefined;
+    }
+  }
+
+  private _stopFlash(): void {
+    if (this._gestureFlashTimer !== undefined) {
+      window.clearTimeout(this._gestureFlashTimer);
+      this._gestureFlashTimer = undefined;
+    }
+    this._gestureFlash = undefined;
+  }
+
+  private _flashGesture(key: GestureDirection | "ok"): void {
+    if (this._gestureFlashTimer !== undefined) window.clearTimeout(this._gestureFlashTimer);
+    this._gestureFlash = key;
+    this._gestureFlashTimer = window.setTimeout(() => {
+      this._gestureFlashTimer = undefined;
+      this._gestureFlash = undefined;
+    }, 300);
+  }
+
+  private _startRepeat(row: GestureRow, direction: GestureDirection): void {
+    this._stopRepeat();
+    if (!row.repeat) return;
+    this._repeatDelayTimer = window.setTimeout(() => {
+      this._repeatDelayTimer = undefined;
+      this._repeatIntervalTimer = window.setInterval(
+        () => this._sendKey(direction, false),
+        row.repeatInterval,
+      );
+    }, row.repeatDelay);
+  }
+
+  private _onGestureDown(row: GestureRow, ev: PointerEvent): void {
+    if (this._gestureStart || !this._remoteEntity) return;
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    const target = ev.currentTarget as HTMLElement | null;
+    target?.setPointerCapture(ev.pointerId);
+    const rect = target?.getBoundingClientRect();
+    const start: GestureStart = {
+      pointerId: ev.pointerId,
+      x: ev.clientX,
+      y: ev.clientY,
+      centerX: rect ? rect.left + rect.width / 2 : ev.clientX,
+      centerY: rect ? rect.top + rect.height / 2 : ev.clientY,
+      size: rect ? Math.min(rect.width, rect.height) : row.size,
+    };
+    this._gestureStart = start;
+    this._stopRepeat();
+    this._stopFlash();
+    this._gestureActive = true;
+    this._gestureDirection = undefined;
+    this._gestureSent = false;
+    this._gesturePressed = this._tapKey(row, start, ev.clientX, ev.clientY);
+    ev.preventDefault();
+  }
+
+  private _onGestureMove(row: GestureRow, ev: PointerEvent): void {
+    const start = this._gestureStart;
+    if (!start || start.pointerId !== ev.pointerId) return;
+    const swipe = this._swipeDirection(ev.clientX - start.x, ev.clientY - start.y, row.size);
+    const direction = swipe ? this._sentDirection(swipe, row.invert) : undefined;
+    if (direction === this._gestureDirection) {
+      if (!direction && !this._gestureSent) {
+        this._gesturePressed = this._tapKey(row, start, ev.clientX, ev.clientY);
+      }
+      return;
+    }
+    this._stopRepeat();
+    this._gestureDirection = direction;
+    if (direction) {
+      this._gesturePressed = undefined;
+    } else if (!this._gestureSent) {
+      this._gesturePressed = this._tapKey(row, start, ev.clientX, ev.clientY);
+    }
+    if (!direction || !row.repeat) return;
+    this._gestureSent = true;
+    this._sendKey(direction);
+    this._startRepeat(row, direction);
+  }
+
+  private _onGestureUp(row: GestureRow, ev: PointerEvent): void {
+    const start = this._gestureStart;
+    if (!start || start.pointerId !== ev.pointerId) return;
+    const direction = this._swipeDirection(ev.clientX - start.x, ev.clientY - start.y, row.size);
+    const sent = this._gestureSent;
+    const held = this._gestureDirection;
+    this._resetGesture();
+    if (sent) {
+      if (held) this._flashGesture(held);
+      return;
+    }
+    if (direction) {
+      this._pressDirection(direction, row.invert);
+    } else {
+      this._onGestureTap(row, start, ev);
+    }
+  }
+
+  private _tapKey(
+    row: GestureRow,
+    start: GestureStart,
+    clientX: number,
+    clientY: number,
+  ): GestureDirection | "ok" {
+    if (row.hints && row.tap === "dpad") {
+      const dx = clientX - start.centerX;
+      const dy = clientY - start.centerY;
+      if (Math.hypot(dx, dy) >= start.size * GESTURE_CENTER_RATIO) {
+        return Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "right" : "left") : dy >= 0 ? "down" : "up";
+      }
+    }
+    return "ok";
+  }
+
+  private _onGestureTap(row: GestureRow, start: GestureStart, ev: PointerEvent): void {
+    const key = this._tapKey(row, start, ev.clientX, ev.clientY);
+    if (key === "ok") {
+      void this._press({ key: "ok", ...BUTTONS.ok });
+    } else {
+      this._sendKey(key);
+    }
+    this._flashGesture(key);
+  }
+
+  private _onGestureCancel(ev: PointerEvent): void {
+    if (this._gestureStart?.pointerId === ev.pointerId) this._resetGesture();
+  }
+
+  private _resetGesture(): void {
+    this._stopRepeat();
+    this._stopFlash();
+    this._gestureStart = undefined;
+    this._gestureActive = false;
+    this._gestureDirection = undefined;
+    this._gesturePressed = undefined;
+    this._gestureSent = false;
+  }
+
+  private _onGestureKeyDown(row: GestureRow, ev: KeyboardEvent): void {
+    if (ev.key === "Enter" || ev.key === " ") {
+      ev.preventDefault();
+      void this._press({ key: "ok", ...BUTTONS.ok });
+      this._flashGesture("ok");
+      return;
+    }
+    const directions: Partial<Record<string, GestureDirection>> = {
+      ArrowUp: "up",
+      ArrowDown: "down",
+      ArrowLeft: "left",
+      ArrowRight: "right",
+    };
+    const direction = directions[ev.key];
+    if (!direction) return;
+    ev.preventDefault();
+    this._pressDirection(direction, row.invert);
+  }
+
+  private _renderGesture(row: GestureRow): TemplateResult {
+    const disabled = !this._remoteEntity;
+    const direction = this._gestureDirection;
+    const pressed = this._gesturePressed;
+    const flash = this._gestureFlash;
+    const label =
+      row.hints && row.tap === "dpad"
+        ? "Gesture pad: swipe to navigate, tap an arrow for that direction, tap the center for OK"
+        : "Gesture pad: swipe to navigate, tap for OK";
+    return html`
+      <div
+        class="gesture ${this._gestureActive ? "active" : ""} ${disabled ? "disabled" : ""}"
+        style="--gtv-gesture-size: ${row.size}px"
+        role="group"
+        aria-label=${label}
+        aria-disabled=${disabled ? "true" : "false"}
+        tabindex=${disabled ? -1 : 0}
+        @pointerdown=${(ev: PointerEvent) => this._onGestureDown(row, ev)}
+        @pointermove=${(ev: PointerEvent) => this._onGestureMove(row, ev)}
+        @pointerup=${(ev: PointerEvent) => this._onGestureUp(row, ev)}
+        @pointercancel=${(ev: PointerEvent) => this._onGestureCancel(ev)}
+        @lostpointercapture=${(ev: PointerEvent) => this._onGestureCancel(ev)}
+        @keydown=${(ev: KeyboardEvent) => this._onGestureKeyDown(row, ev)}
+        @contextmenu=${(ev: Event) => ev.preventDefault()}
+      >
+        ${row.hints
+          ? html`
+              ${(["up", "down", "left", "right"] as const).map(
+                (d) => html`
+                  <ha-icon
+                    class="gesture-arrow gesture-${d} ${direction === d || pressed === d || flash === d ? "lit" : ""}"
+                    .icon=${BUTTONS[d].icon}
+                  ></ha-icon>
+                `,
+              )}
+              <span class="gesture-ok ${pressed === "ok" || flash === "ok" ? "lit" : ""}">OK</span>
+            `
+          : nothing}
       </div>
     `;
   }
@@ -278,6 +549,8 @@ export class GoogleTvRemoteCard extends LitElement {
         return html`<div class="row">${row.buttons.map((b) => this._renderButton(b))}</div>`;
       case "dpad":
         return this._renderDpad(row.corners);
+      case "gesture":
+        return this._renderGesture(row);
       case "volume_slider":
         return this._renderVolumeSlider();
       case "volume_buttons":
@@ -353,6 +626,7 @@ export class GoogleTvRemoteCard extends LitElement {
   static styles = css`
     :host {
       --gtv-btn-size: 56px;
+      --gtv-gesture-size: 216px;
       --gtv-ink: var(--primary-text-color, #1c1c1e);
       --gtv-surface: color-mix(in srgb, var(--gtv-ink) 8%, transparent);
       --gtv-surface-raised: color-mix(in srgb, var(--gtv-ink) 12%, transparent);
@@ -617,6 +891,93 @@ export class GoogleTvRemoteCard extends LitElement {
       font-size: 0.95em;
       letter-spacing: 0.04em;
       color: color-mix(in srgb, var(--gtv-ink) 75%, transparent);
+    }
+
+    /* Gesture pad: a rounded square with four arrows; tap for OK. */
+    .gesture {
+      position: relative;
+      width: var(--gtv-gesture-size, 216px);
+      height: var(--gtv-gesture-size, 216px);
+      margin: 0 auto;
+      border-radius: max(20px, calc(var(--gtv-gesture-size, 216px) * 0.13));
+      background: var(--gtv-surface);
+      box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 18%, transparent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      cursor: pointer;
+      transition: background-color 0.2s ease;
+    }
+    .gesture.active {
+      background: var(--gtv-surface-raised);
+    }
+    .gesture.disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+    .gesture:focus-visible {
+      outline: 2px solid var(--gtv-accent);
+      outline-offset: 2px;
+    }
+    .gesture ha-icon {
+      --mdc-icon-size: max(22px, calc(var(--gtv-gesture-size, 216px) * 0.16));
+      position: absolute;
+      color: color-mix(in srgb, var(--gtv-ink) 32%, transparent);
+      transition: color 0.15s ease, transform 0.15s var(--gtv-ease);
+    }
+    .gesture-up {
+      top: 7%;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+    .gesture-down {
+      bottom: 7%;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+    .gesture-left {
+      left: 7%;
+      top: 50%;
+      transform: translateY(-50%);
+    }
+    .gesture-right {
+      right: 7%;
+      top: 50%;
+      transform: translateY(-50%);
+    }
+    .gesture-up.lit {
+      color: var(--gtv-accent);
+      transform: translateX(-50%) translateY(-3px);
+    }
+    .gesture-down.lit {
+      color: var(--gtv-accent);
+      transform: translateX(-50%) translateY(3px);
+    }
+    .gesture-left.lit {
+      color: var(--gtv-accent);
+      transform: translateY(-50%) translateX(-3px);
+    }
+    .gesture-right.lit {
+      color: var(--gtv-accent);
+      transform: translateY(-50%) translateX(3px);
+    }
+    .gesture-ok {
+      font-weight: 600;
+      font-size: clamp(0.85em, calc(var(--gtv-gesture-size, 216px) * 0.07), 1.4em);
+      letter-spacing: 0.04em;
+      color: color-mix(in srgb, var(--gtv-ink) 55%, transparent);
+      pointer-events: none;
+      transition: color 0.15s ease, transform 0.15s var(--gtv-ease), text-shadow 0.15s ease;
+    }
+    .gesture-ok.lit {
+      color: var(--gtv-accent);
+      text-shadow: 0 0 14px color-mix(in srgb, var(--gtv-accent) 70%, transparent);
+      transform: scale(1.18);
     }
 
     /* Volume as a segmented capsule. */

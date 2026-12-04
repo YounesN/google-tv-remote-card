@@ -1,13 +1,44 @@
 import { LitElement, css, html, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
-import { DEFAULT_DPAD_CORNERS, DEFAULT_ROWS, DPAD_CORNERS } from "./config";
+import {
+  DEFAULT_DPAD_CORNERS,
+  DEFAULT_GESTURE_REPEAT_DELAY,
+  DEFAULT_GESTURE_REPEAT_INTERVAL,
+  DEFAULT_GESTURE_SIZE,
+  DEFAULT_ROWS,
+  DPAD_CORNERS,
+  MAX_GESTURE_REPEAT_DELAY,
+  MAX_GESTURE_REPEAT_INTERVAL,
+  MAX_GESTURE_SIZE,
+  MIN_GESTURE_REPEAT_DELAY,
+  MIN_GESTURE_REPEAT_INTERVAL,
+  MIN_GESTURE_SIZE,
+} from "./config";
 import { APPS, BUTTONS, DEFAULT_APPS } from "./presets";
-import type { DeviceConfig, DpadCorner, GoogleTvRemoteCardConfig, HomeAssistant, RowConfig } from "./types";
+import type {
+  DeviceConfig,
+  DpadCorner,
+  GestureConfig,
+  GestureTap,
+  GoogleTvRemoteCardConfig,
+  HomeAssistant,
+  RowConfig,
+} from "./types";
 
 /** A row as the visual editor sees it. */
 type EditorRow =
   | { type: "buttons"; buttons: string[] }
   | ({ type: "dpad" } & Record<DpadCorner, string>)
+  | {
+      type: "gesture";
+      invert: boolean;
+      size: number;
+      hints: boolean;
+      tap: GestureTap;
+      repeat: boolean;
+      repeatDelay: number;
+      repeatInterval: number;
+    }
   | { type: "volume_buttons" }
   | { type: "volume_slider" }
   | { type: "media" }
@@ -18,6 +49,7 @@ type EditorRow =
 const ROW_TYPES: Array<{ value: EditorRow["type"]; label: string }> = [
   { value: "buttons", label: "Buttons" },
   { value: "dpad", label: "D-pad (clickpad)" },
+  { value: "gesture", label: "Gesture pad" },
   { value: "volume_buttons", label: "Volume buttons" },
   { value: "volume_slider", label: "Volume slider" },
   { value: "media", label: "Media controls" },
@@ -34,6 +66,21 @@ function dpadRow(corners: Partial<Record<DpadCorner, string>>): EditorRow {
   return row;
 }
 
+type GestureEditorRow = Extract<EditorRow, { type: "gesture" }>;
+
+function defaultGestureRow(): GestureEditorRow {
+  return {
+    type: "gesture",
+    invert: false,
+    size: DEFAULT_GESTURE_SIZE,
+    hints: true,
+    tap: "ok",
+    repeat: false,
+    repeatDelay: DEFAULT_GESTURE_REPEAT_DELAY,
+    repeatInterval: DEFAULT_GESTURE_REPEAT_INTERVAL,
+  };
+}
+
 const isStringList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((v) => typeof v === "string");
 
@@ -43,6 +90,8 @@ export function toEditorRow(row: RowConfig): EditorRow {
     switch (row) {
       case "dpad":
         return dpadRow(DEFAULT_DPAD_CORNERS);
+      case "gesture":
+        return defaultGestureRow();
       case "volume":
       case "volume_buttons":
         return { type: "volume_buttons" };
@@ -74,6 +123,24 @@ export function toEditorRow(row: RowConfig): EditorRow {
         if (simple) return dpadRow(corners);
       }
     }
+    if ("gesture" in row) {
+      const value = row.gesture;
+      if (value === true || value == null) return defaultGestureRow();
+      if (typeof value === "object" && !Array.isArray(value)) {
+        return {
+          type: "gesture",
+          invert: value.invert === true,
+          size: typeof value.size === "number" ? value.size : DEFAULT_GESTURE_SIZE,
+          hints: value.hints !== false,
+          tap: value.tap === "dpad" ? "dpad" : "ok",
+          repeat: value.repeat === true,
+          repeatDelay:
+            typeof value.repeat_delay === "number" ? value.repeat_delay : DEFAULT_GESTURE_REPEAT_DELAY,
+          repeatInterval:
+            typeof value.repeat_interval === "number" ? value.repeat_interval : DEFAULT_GESTURE_REPEAT_INTERVAL,
+        };
+      }
+    }
     if ("volume" in row) return { type: row.volume === "slider" ? "volume_slider" : "volume_buttons" };
     if ("apps" in row && (row.apps == null || isStringList(row.apps)) && (row.center == null || typeof row.center === "boolean")) {
       return { type: "apps", apps: [...(row.apps ?? DEFAULT_APPS)], center: row.center !== false };
@@ -92,6 +159,17 @@ export function fromEditorRow(row: EditorRow): RowConfig {
       for (const corner of DPAD_CORNERS) if (row[corner] !== NO_BUTTON) corners[corner] = row[corner];
       const isDefault = JSON.stringify(corners) === JSON.stringify(DEFAULT_DPAD_CORNERS);
       return isDefault ? "dpad" : { dpad: Object.keys(corners).length ? corners : {} };
+    }
+    case "gesture": {
+      const gesture: GestureConfig = {};
+      if (row.invert) gesture.invert = true;
+      if (row.size !== DEFAULT_GESTURE_SIZE) gesture.size = row.size;
+      if (!row.hints) gesture.hints = false;
+      if (row.tap !== "ok") gesture.tap = row.tap;
+      if (row.repeat) gesture.repeat = true;
+      if (row.repeatDelay !== DEFAULT_GESTURE_REPEAT_DELAY) gesture.repeat_delay = row.repeatDelay;
+      if (row.repeatInterval !== DEFAULT_GESTURE_REPEAT_INTERVAL) gesture.repeat_interval = row.repeatInterval;
+      return Object.keys(gesture).length ? { gesture } : "gesture";
     }
     case "volume_buttons":
       return { volume: "buttons" };
@@ -114,6 +192,8 @@ function defaultRowOfType(type: EditorRow["type"]): EditorRow {
       return { type: "apps", apps: [...DEFAULT_APPS], center: true };
     case "dpad":
       return dpadRow(DEFAULT_DPAD_CORNERS);
+    case "gesture":
+      return defaultGestureRow();
     case "custom":
       return { type: "buttons", buttons: ["home"] };
     default:
@@ -356,6 +436,68 @@ export class GoogleTvRemoteCardEditor extends LitElement {
         },
       ];
     }
+    if (row.type === "gesture") {
+      return [
+        typeField,
+        { name: "invert", selector: { boolean: {} } },
+        { name: "hints", selector: { boolean: {} } },
+        {
+          name: "size",
+          selector: {
+            number: {
+              min: MIN_GESTURE_SIZE,
+              max: MAX_GESTURE_SIZE,
+              step: 8,
+              mode: "box",
+              unit_of_measurement: "px",
+            },
+          },
+        },
+        {
+          name: "tap",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "ok", label: "Tap anywhere: OK" },
+                { value: "dpad", label: "Tap arrows: D-pad (center: OK)" },
+              ],
+            },
+          },
+        },
+        { name: "repeat", selector: { boolean: {} } },
+        {
+          type: "grid",
+          name: "",
+          schema: [
+            {
+              name: "repeat_delay",
+              selector: {
+                number: {
+                  min: MIN_GESTURE_REPEAT_DELAY,
+                  max: MAX_GESTURE_REPEAT_DELAY,
+                  step: 50,
+                  mode: "box",
+                  unit_of_measurement: "ms",
+                },
+              },
+            },
+            {
+              name: "repeat_interval",
+              selector: {
+                number: {
+                  min: MIN_GESTURE_REPEAT_INTERVAL,
+                  max: MAX_GESTURE_REPEAT_INTERVAL,
+                  step: 10,
+                  mode: "box",
+                  unit_of_measurement: "ms",
+                },
+              },
+            },
+          ],
+        },
+      ];
+    }
     return [typeField];
   }
 
@@ -400,6 +542,13 @@ export class GoogleTvRemoteCardEditor extends LitElement {
                   top_right: "Upper-right corner",
                   bottom_left: "Lower-left corner",
                   bottom_right: "Lower-right corner",
+                  invert: "Reverse swipe directions",
+                  hints: "Show arrows and OK hint",
+                  size: "Size (px)",
+                  tap: "On tap",
+                  repeat: "Repeat while holding",
+                  repeat_delay: "Repeat delay (ms)",
+                  repeat_interval: "Repeat interval (ms)",
                 }) as Record<string, string>)[s.name] ?? s.name}
               @value-changed=${(ev: CustomEvent) => {
                 const v = ev.detail.value;
@@ -414,6 +563,28 @@ export class GoogleTvRemoteCardEditor extends LitElement {
                     index,
                     dpadRow(Object.fromEntries(DPAD_CORNERS.map((c) => [c, v[c] ?? NO_BUTTON]))),
                   );
+                } else if (row.type === "gesture") {
+                  const rawSize = typeof v.size === "number" ? v.size : DEFAULT_GESTURE_SIZE;
+                  const rawDelay =
+                    typeof v.repeat_delay === "number" ? v.repeat_delay : DEFAULT_GESTURE_REPEAT_DELAY;
+                  const rawInterval =
+                    typeof v.repeat_interval === "number" ? v.repeat_interval : DEFAULT_GESTURE_REPEAT_INTERVAL;
+                  this._updateRow(index, {
+                    type: "gesture",
+                    invert: v.invert === true,
+                    size: Math.min(MAX_GESTURE_SIZE, Math.max(MIN_GESTURE_SIZE, rawSize)),
+                    hints: v.hints !== false,
+                    tap: v.tap === "dpad" ? "dpad" : "ok",
+                    repeat: v.repeat === true,
+                    repeatDelay: Math.min(
+                      MAX_GESTURE_REPEAT_DELAY,
+                      Math.max(MIN_GESTURE_REPEAT_DELAY, rawDelay),
+                    ),
+                    repeatInterval: Math.min(
+                      MAX_GESTURE_REPEAT_INTERVAL,
+                      Math.max(MIN_GESTURE_REPEAT_INTERVAL, rawInterval),
+                    ),
+                  });
                 }
               }}
             ></ha-form>`}
