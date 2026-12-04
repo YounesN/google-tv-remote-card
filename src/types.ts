@@ -42,19 +42,45 @@ export type ButtonRef = string | CustomButtonConfig;
 export type AppRef = string | CustomAppConfig;
 
 export type RowConfig =
-  | string // preset: "dpad", "volume", "volume_slider", "media", "apps", or a single button
+  | string // preset: "dpad", "gesture", "volume", "volume_slider", "media", "apps", or a single button
   | ButtonRef[] // a row of buttons
   | { buttons: ButtonRef[] }
   | { volume: "buttons" | "slider" }
   /** `center: false` lines the apps up from the left instead of centering them. */
   | { apps: AppRef[]; center?: boolean }
   /** `dpad: true`, or the buttons to put in the clickpad's corners. */
-  | { dpad: true | null | DpadCorners };
+  | { dpad: true | null | DpadCorners }
+  /** `gesture: true`, or options for the gesture pad. */
+  | { gesture: true | null | GestureConfig };
 
 export type DpadCorner = "top_left" | "top_right" | "bottom_left" | "bottom_right";
 
 /** A button for each corner around the clickpad. `none` (or empty) leaves a corner empty. */
 export type DpadCorners = Partial<Record<DpadCorner, ButtonRef | false | null>>;
+
+/** A direction the gesture pad can send. */
+export type GestureDirection = "up" | "down" | "left" | "right";
+
+/** What a tap on the gesture pad does. */
+export type GestureTap = "ok" | "dpad";
+
+/** Options for the gesture pad row. */
+export interface GestureConfig {
+  /** Reverse both swipe axes, so left becomes right and up becomes down. */
+  invert?: boolean;
+  /** Side length of the square pad in pixels (120-480). */
+  size?: number;
+  /** Show the four arrows and the OK hint. Defaults to true. */
+  hints?: boolean;
+  /** `ok` (default) sends OK anywhere; `dpad` makes the visible arrows tappable. */
+  tap?: GestureTap;
+  /** Repeat the key press while the gesture is held. */
+  repeat?: boolean;
+  /** Delay before the first repeat, in milliseconds. */
+  repeat_delay?: number;
+  /** Time between repeated key presses, in milliseconds. */
+  repeat_interval?: number;
+}
 
 /** One TV or streaming box the card can control. */
 export interface DeviceConfig {

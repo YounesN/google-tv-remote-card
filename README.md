@@ -3,7 +3,7 @@
 [![Home Assistant Marketplace](https://img.shields.io/badge/Home%20Assistant-Marketplace-41BDF5.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=YounesN&repository=google-tv-remote-card&category=plugin)
 [![Build](https://github.com/YounesN/google-tv-remote-card/actions/workflows/build.yml/badge.svg)](https://github.com/YounesN/google-tv-remote-card/actions/workflows/build.yml)
 
-A Home Assistant dashboard card that turns your **Google TV or Android TV** device, whether a TV, an NVIDIA Shield or a Google TV Streamer, into a clean, iOS-style remote. Pick the rows you want: buttons, an Apple TV–style clickpad, volume as buttons or a slider, media controls, and one-tap app launchers.
+A Home Assistant dashboard card that turns your **Google TV or Android TV** device, whether a TV, an NVIDIA Shield or a Google TV Streamer, into a clean, iOS-style remote. Pick the rows you want: buttons, an Apple TV–style clickpad or a swipe gesture pad, volume as buttons or a slider, media controls, and one-tap app launchers.
 
 ![Google TV Remote Card: device tabs and app icons in light and dark themes](docs/preview.png)
 
@@ -118,7 +118,7 @@ type: custom:google-tv-remote-card
 entity: media_player.living_room_tv
 ```
 
-Everything can be set up in the **visual editor**: pick one or more devices, then add, remove, reorder and change rows (buttons, D-pad, volume buttons or slider, media controls, apps). Rows with custom buttons or apps, and per-device tab names and icons, are edited in the code editor.
+Everything can be set up in the **visual editor**: pick one or more devices, then add, remove, reorder and change rows (buttons, D-pad, gesture pad, volume buttons or slider, media controls, apps). Rows with custom buttons or apps, and per-device tab names and icons, are edited in the code editor.
 
 The minimal config gives you the default layout: power / input / home / back, the clickpad, volume buttons, media controls, and Netflix, YouTube, Prime Video and Disney+.
 
@@ -170,6 +170,7 @@ Each entry in `rows` is one row of the remote:
 | --- | --- |
 | `[power, source, home, back]` | A row with any buttons you list (see [Buttons](#buttons)). |
 | `dpad` | The round clickpad: up, down, left, right and OK. Optional buttons can go in its corners, see [D-pad corners](#d-pad-corners). |
+| `gesture` | A square gesture pad: swipe for up, down, left and right; tap for OK. See [Gesture pad](#gesture-pad). |
 | `volume: buttons` | Volume down, mute and volume up in one pill. Shorthand: `volume`. |
 | `volume: slider` | A volume slider with a mute button. Shorthand: `volume_slider`. |
 | `media` | Rewind, play/pause, fast forward. |
@@ -193,6 +194,36 @@ rows:
 ```
 
 Each corner takes any [button name](#buttons) or a [custom button](#custom-buttons). Corners you leave out stay empty, so `dpad: { top_left: back }` adds just a Back button. Corners can also be picked in the visual editor.
+
+#### Gesture pad
+
+The gesture pad replaces the clickpad with a square surface you swipe on. A swipe up, down, left or right sends the matching D-pad key, and a tap sends OK. One swipe sends one key press.
+
+```yaml
+rows:
+  - gesture:
+      invert: false          # reverse left/right and up/down
+      size: 216              # side length in pixels, 120-480 (default 216)
+      hints: true            # show the arrows and the OK hint
+      tap: ok                # ok: tap anywhere sends OK; dpad: tap an arrow
+      repeat: false          # repeat the key while the gesture is held
+      repeat_delay: 400      # ms before the first repeat
+      repeat_interval: 120   # ms between repeated key presses
+```
+
+`invert` is useful if swiping feels more natural in the opposite direction. It reverses both swipe axes; tapping a visible arrow still sends that arrow.
+
+`size` makes the pad smaller or larger without changing the rest of the card. `hints: false` hides the arrows and the OK text; tapping the pad still sends OK.
+
+Set `tap: dpad` to make the visible arrow areas tappable like a D-pad: tapping an arrow sends that direction, tapping the center sends OK. Swipes keep working across the whole pad. With `hints: false`, the arrow areas are disabled and a tap sends OK.
+
+While you press or swipe, the arrow or OK under your finger lights up. After a tap or a quick swipe, it stays lit briefly so the press is easy to see.
+
+With `repeat: true`, holding a swipe sends the key again after `repeat_delay` and then every `repeat_interval` milliseconds until you let go. This is useful for seeking in a video. How a repeated key behaves depends on the app on the TV; some apps ignore repeats. The first press vibrates, repeats do not. `repeat` applies to swipes; tapping an arrow sends a single press.
+
+The visual editor has switches for the hints and repeat, a dropdown for the tap behavior, and number fields for the size and repeat timing.
+
+The gesture pad has no corner buttons. Use `dpad` if you want those.
 
 #### Centered apps
 
@@ -295,6 +326,7 @@ The card follows your theme. To fine-tune it, set these CSS variables in your th
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `--gtv-btn-size` | `56px` | Size of round buttons |
+| `--gtv-gesture-size` | `216px` | Default size of the gesture pad (the row's `size` option overrides it) |
 | `--gtv-accent` | theme primary color | Volume slider fill |
 | `--gtv-red` | `#ff3b30` | Power button color |
 | `--gtv-app-size` | `56px` | Size of app icons |
