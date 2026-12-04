@@ -3,7 +3,7 @@
 [![Home Assistant Marketplace](https://img.shields.io/badge/Home%20Assistant-Marketplace-41BDF5.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=YounesN&repository=google-tv-remote-card&category=plugin)
 [![Build](https://github.com/YounesN/google-tv-remote-card/actions/workflows/build.yml/badge.svg)](https://github.com/YounesN/google-tv-remote-card/actions/workflows/build.yml)
 
-A Home Assistant dashboard card that turns your **Google TV or Android TV** device, whether a TV, an NVIDIA Shield or a Google TV Streamer, into a clean, iOS-style remote. Pick the rows you want: buttons, an Apple TV–style clickpad, volume as buttons or a slider, media controls, and one-tap app launchers.
+A Home Assistant dashboard card that turns your **Google TV or Android TV** device, whether a TV, an NVIDIA Shield or a Google TV Streamer, into a clean, iOS-style remote. Pick the rows you want: buttons, an Apple TV–style clickpad, a phone keyboard that types on the TV, volume as buttons or a slider, media controls, and one-tap app launchers.
 
 ![Google TV Remote Card: device tabs and app icons in light and dark themes](docs/preview.png)
 
@@ -118,7 +118,7 @@ type: custom:google-tv-remote-card
 entity: media_player.living_room_tv
 ```
 
-Everything can be set up in the **visual editor**: pick one or more devices, then add, remove, reorder and change rows (buttons, D-pad, volume buttons or slider, media controls, apps). Rows with custom buttons or apps, and per-device tab names and icons, are edited in the code editor.
+Everything can be set up in the **visual editor**: pick one or more devices, then add, remove, reorder and change rows (buttons, D-pad, volume buttons or slider, media controls, apps), and configure the keyboard button. Rows with custom buttons or apps, and per-device tab names and icons, are edited in the code editor.
 
 The minimal config gives you the default layout: power / input / home / back, the clickpad, volume buttons, media controls, and Netflix, YouTube, Prime Video and Disney+.
 
@@ -194,6 +194,46 @@ rows:
 
 Each corner takes any [button name](#buttons) or a [custom button](#custom-buttons). Corners you leave out stay empty, so `dpad: { top_left: back }` adds just a Back button. Corners can also be picked in the visual editor.
 
+#### Keyboard
+
+Add the `keyboard` button to a row of buttons. Tapping it turns that row into a text field that opens your phone's keyboard and sends text to the input field currently focused on the TV. The close button restores the buttons.
+
+```yaml
+keyboard:
+  placeholder: "Type on TV…"
+  mode: live            # live | send
+  clear_button: true    # show the Clear button
+  clear_mode: count     # count | hold
+  clear_duration: 2.0   # count mode: spread the DELs over this many seconds
+  clear_hold: 2.0       # hold mode: DEL with hold_secs
+  clear_on_send: true   # send mode: clear the local field after sending
+
+rows:
+  - [power, settings, info]
+  - volume: buttons
+  - [back, home, menu, keyboard]
+```
+
+With `mode: live`, characters are sent as you type. With `mode: send`, nothing is sent until you press the Send button. In live mode, Enter on the phone keyboard just closes the phone keyboard; in send mode, it sends the text.
+
+The card keeps a local copy of the text it sent to the TV and never deletes more characters than that copy contains. The optional Clear button has two modes:
+
+- `count` (default): sends exactly one `DEL` per character the card sent, spread over `clear_duration` seconds. It stops when the known text is gone.
+- `hold`: sends one `DEL` with `hold_secs` set to `clear_hold`. Whether this deletes anything depends on the TV and its input method.
+
+`DEL` is also Android's back key, so it only deletes text while a text field is focused. The card resets its local copy when the app or playback state changes. It cannot detect whether a text field is still focused; if the field disappears without an app change, deleting can still navigate back.
+
+Text is normally inserted at the cursor in the focused field. Type at the end of the field for the most predictable results. Some TV apps and firmware replace the field instead of inserting into it, and some ignore injected text entirely.
+
+For text input to work, enable **IME** in the Android TV Remote integration options. If text does not appear:
+
+- focus the field on the TV and try with the on-screen keyboard open and hidden,
+- update the **Android TV Remote Service** app on the TV,
+- test in another app; some apps, including Netflix, ignore remote commands,
+- check the integration debug logs for `send_text` or `remote_error`.
+
+If you have several `remote.` entities, set `remote_entity` on the card so text goes to the right TV.
+
 #### Centered apps
 
 App tiles are centered, including a shorter last line. Add `center: false` to line them up from the left instead. The visual editor has a switch for it too.
@@ -234,6 +274,9 @@ rows:
 | `assistant` | Google Assistant | | `rewind` | Rewind |
 | `captions` | Subtitles | | `fast_forward` | Fast forward |
 | `up` `down` `left` `right` `ok` | Navigation | | `previous` / `next` | Previous / next track |
+| `keyboard` | Open the text field on its row | | | |
+
+The `keyboard` button turns its button row into a text field that opens your phone keyboard and types on the TV. See [Keyboard](#keyboard).
 
 #### Custom buttons
 
@@ -306,6 +349,8 @@ The card follows your theme. To fine-tune it, set these CSS variables in your th
 **No pairing code appears on the TV.** Make sure the TV is on and awake, then try again. Restarting the TV usually helps. On some TVs the *Android TV Remote Service* app needs an update from the Play Store.
 
 **The card says "No remote entity found".** Check that the Android TV Remote integration created a `remote.` entity for the TV, then set it with `remote_entity:`.
+
+**The keyboard button does not type on the TV.** Enable **IME** in the Android TV Remote integration options, make sure the text field is focused on the TV, and try again with the TV's on-screen keyboard open and hidden. Some apps ignore injected text. If you have several remotes, set `remote_entity` to the one created by the Android TV Remote integration.
 
 **Buttons work but the power button can't turn the TV on.** Enable network standby on the TV (see [Let Home Assistant turn the TV on](#let-home-assistant-turn-the-tv-on)).
 

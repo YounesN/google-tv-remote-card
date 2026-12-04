@@ -46,6 +46,7 @@ export const BUTTONS: Record<string, ButtonDef> = {
   search: { icon: "mdi:magnify", name: "Search", command: "SEARCH" },
   assistant: { icon: "mdi:microphone", name: "Assistant", command: "ASSIST" },
   captions: { icon: "mdi:closed-caption", name: "Captions", command: "CAPTIONS" },
+  keyboard: { icon: "mdi:keyboard", name: "Keyboard" },
 
   up: { icon: "mdi:chevron-up", name: "Up", command: "DPAD_UP" },
   down: { icon: "mdi:chevron-down", name: "Down", command: "DPAD_DOWN" },

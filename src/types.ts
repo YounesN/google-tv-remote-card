@@ -56,6 +56,30 @@ export type DpadCorner = "top_left" | "top_right" | "bottom_left" | "bottom_righ
 /** A button for each corner around the clickpad. `none` (or empty) leaves a corner empty. */
 export type DpadCorners = Partial<Record<DpadCorner, ButtonRef | false | null>>;
 
+/** How the keyboard sends text to the TV. */
+export type KeyboardMode = "live" | "send";
+
+/** How the Clear button removes text from the TV. */
+export type KeyboardClearMode = "count" | "hold";
+
+/** Options for the keyboard button and its text field. */
+export interface KeyboardConfig {
+  /** Placeholder shown in the text field. */
+  placeholder?: string;
+  /** `live` sends while typing; `send` waits for the Send button. */
+  mode?: KeyboardMode;
+  /** Show a Clear button in the expanded keyboard. Defaults to true. */
+  clear_button?: boolean;
+  /** `count` sends DEL for each character the card sent; `hold` holds DEL. */
+  clear_mode?: KeyboardClearMode;
+  /** Total time in seconds for the counted DELs (0-2). */
+  clear_duration?: number;
+  /** Duration in seconds for the held DEL (0.1-5). */
+  clear_hold?: number;
+  /** Clear the local field after sending in `send` mode. Defaults to true. */
+  clear_on_send?: boolean;
+}
+
 /** One TV or streaming box the card can control. */
 export interface DeviceConfig {
   entity: string;
@@ -74,5 +98,7 @@ export interface GoogleTvRemoteCardConfig {
   entities?: Array<string | DeviceConfig>;
   /** Hide the header with the TV name and state. */
   show_header?: boolean;
+  /** Settings for the `keyboard` button in a button row. */
+  keyboard?: KeyboardConfig;
   rows?: RowConfig[];
 }

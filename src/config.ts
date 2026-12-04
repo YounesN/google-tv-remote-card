@@ -1,6 +1,15 @@
 import { APP_LOGOS } from "./app-logos";
 import { APPS, BUTTONS, DEFAULT_APPS, MEDIA_BUTTONS } from "./presets";
-import type { AppRef, ButtonRef, DeviceConfig, DpadCorner, RowConfig, GoogleTvRemoteCardConfig } from "./types";
+import type {
+  AppRef,
+  ButtonRef,
+  DeviceConfig,
+  DpadCorner,
+  KeyboardClearMode,
+  KeyboardMode,
+  RowConfig,
+  GoogleTvRemoteCardConfig,
+} from "./types";
 
 export interface ResolvedButton {
   key: string;
@@ -94,6 +103,102 @@ export const DPAD_CORNERS: DpadCorner[] = ["top_left", "top_right", "bottom_left
 
 /** Corner buttons when none are set: none. Users add the ones they want. */
 export const DEFAULT_DPAD_CORNERS: Partial<Record<DpadCorner, string>> = {};
+
+export interface ResolvedKeyboardConfig {
+  placeholder: string;
+  mode: KeyboardMode;
+  clearButton: boolean;
+  clearMode: KeyboardClearMode;
+  clearDuration: number;
+  clearHold: number;
+  clearOnSend: boolean;
+}
+
+export const DEFAULT_KEYBOARD_PLACEHOLDER = "Type on TV…";
+export const DEFAULT_KEYBOARD_CLEAR_DURATION = 2;
+export const MIN_KEYBOARD_CLEAR_DURATION = 0;
+export const MAX_KEYBOARD_CLEAR_DURATION = 2;
+export const DEFAULT_KEYBOARD_CLEAR_HOLD = 2;
+export const MIN_KEYBOARD_CLEAR_HOLD = 0.1;
+export const MAX_KEYBOARD_CLEAR_HOLD = 5;
+
+const KEYBOARD_OPTIONS = [
+  "placeholder",
+  "mode",
+  "clear_button",
+  "clear_mode",
+  "clear_duration",
+  "clear_hold",
+  "clear_on_send",
+];
+
+function booleanOption(value: unknown, name: string, fallback: boolean): boolean {
+  if (value === undefined) return fallback;
+  if (typeof value !== "boolean") throw new Error(`${name} must be true or false, got ${JSON.stringify(value)}.`);
+  return value;
+}
+
+function numberOption(value: unknown, name: string, fallback: number, min: number, max: number): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
+    throw new Error(`${name} must be a number between ${min} and ${max}, got ${JSON.stringify(value)}.`);
+  }
+  return value;
+}
+
+export function resolveKeyboardConfig(value: unknown): ResolvedKeyboardConfig {
+  if (value === null || value === undefined) {
+    return {
+      placeholder: DEFAULT_KEYBOARD_PLACEHOLDER,
+      mode: "live",
+      clearButton: true,
+      clearMode: "count",
+      clearDuration: DEFAULT_KEYBOARD_CLEAR_DURATION,
+      clearHold: DEFAULT_KEYBOARD_CLEAR_HOLD,
+      clearOnSend: true,
+    };
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`keyboard must be an object with options, got ${JSON.stringify(value)}.`);
+  }
+  const options = value as Record<string, unknown>;
+  const unknown = Object.keys(options).filter((key) => !KEYBOARD_OPTIONS.includes(key));
+  if (unknown.length) {
+    throw new Error(`Unknown keyboard option "${unknown[0]}". Valid options: ${KEYBOARD_OPTIONS.join(", ")}.`);
+  }
+  if (options.placeholder !== undefined && typeof options.placeholder !== "string") {
+    throw new Error(`keyboard.placeholder must be text, got ${JSON.stringify(options.placeholder)}.`);
+  }
+  const mode = options.mode ?? "live";
+  if (mode !== "live" && mode !== "send") {
+    throw new Error(`keyboard.mode must be "live" or "send", got ${JSON.stringify(mode)}.`);
+  }
+  const clearMode = options.clear_mode ?? "count";
+  if (clearMode !== "count" && clearMode !== "hold") {
+    throw new Error(`keyboard.clear_mode must be "count" or "hold", got ${JSON.stringify(clearMode)}.`);
+  }
+  return {
+    placeholder: typeof options.placeholder === "string" ? options.placeholder : DEFAULT_KEYBOARD_PLACEHOLDER,
+    mode,
+    clearButton: booleanOption(options.clear_button, "keyboard.clear_button", true),
+    clearMode,
+    clearDuration: numberOption(
+      options.clear_duration,
+      "keyboard.clear_duration",
+      DEFAULT_KEYBOARD_CLEAR_DURATION,
+      MIN_KEYBOARD_CLEAR_DURATION,
+      MAX_KEYBOARD_CLEAR_DURATION,
+    ),
+    clearHold: numberOption(
+      options.clear_hold,
+      "keyboard.clear_hold",
+      DEFAULT_KEYBOARD_CLEAR_HOLD,
+      MIN_KEYBOARD_CLEAR_HOLD,
+      MAX_KEYBOARD_CLEAR_HOLD,
+    ),
+    clearOnSend: booleanOption(options.clear_on_send, "keyboard.clear_on_send", true),
+  };
+}
 
 function resolveDpad(value: unknown): ResolvedRow {
   if (value === true || value === null || value === undefined) {
