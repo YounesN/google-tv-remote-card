@@ -1,8 +1,26 @@
 import { LitElement, css, html, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
-import { DEFAULT_DPAD_CORNERS, DEFAULT_ROWS, DPAD_CORNERS } from "./config";
+import {
+  DEFAULT_DPAD_CORNERS,
+  DEFAULT_KEYBOARD_CLEAR_DURATION,
+  DEFAULT_KEYBOARD_CLEAR_HOLD,
+  DEFAULT_KEYBOARD_PLACEHOLDER,
+  DEFAULT_ROWS,
+  DPAD_CORNERS,
+  MAX_KEYBOARD_CLEAR_DURATION,
+  MAX_KEYBOARD_CLEAR_HOLD,
+  MIN_KEYBOARD_CLEAR_DURATION,
+  MIN_KEYBOARD_CLEAR_HOLD,
+} from "./config";
 import { APPS, BUTTONS, DEFAULT_APPS } from "./presets";
-import type { DeviceConfig, DpadCorner, GoogleTvRemoteCardConfig, HomeAssistant, RowConfig } from "./types";
+import type {
+  DeviceConfig,
+  DpadCorner,
+  GoogleTvRemoteCardConfig,
+  HomeAssistant,
+  KeyboardConfig,
+  RowConfig,
+} from "./types";
 
 /** A row as the visual editor sees it. */
 type EditorRow =
@@ -238,7 +256,7 @@ export class GoogleTvRemoteCardEditor extends LitElement {
 
   /** Keeps the YAML readable: type, devices and options first, rows last. */
   private _withOrderedKeys(config: GoogleTvRemoteCardConfig): GoogleTvRemoteCardConfig {
-    const order = ["type", "entity", "remote_entity", "entities", "name", "show_header", "rows"];
+    const order = ["type", "entity", "remote_entity", "entities", "name", "show_header", "keyboard", "rows"];
     const out: Record<string, unknown> = {};
     for (const key of order) if (key in config) out[key] = (config as any)[key];
     for (const [key, value] of Object.entries(config)) if (!(key in out)) out[key] = value;
@@ -298,6 +316,121 @@ export class GoogleTvRemoteCardEditor extends LitElement {
             (<code>entities: - entity: … name: … icon: …</code>).
           </p>`
         : nothing}
+    `;
+  }
+
+  private _renderKeyboardSettings(): TemplateResult {
+    const c = this._config!;
+    const keyboard = c.keyboard ?? {};
+    const data = {
+      placeholder: keyboard.placeholder ?? DEFAULT_KEYBOARD_PLACEHOLDER,
+      mode: keyboard.mode ?? "live",
+      clear_button: keyboard.clear_button !== false,
+      clear_mode: keyboard.clear_mode ?? "count",
+      clear_duration: keyboard.clear_duration ?? DEFAULT_KEYBOARD_CLEAR_DURATION,
+      clear_hold: keyboard.clear_hold ?? DEFAULT_KEYBOARD_CLEAR_HOLD,
+      clear_on_send: keyboard.clear_on_send !== false,
+    };
+    const schema = [
+      { name: "placeholder", selector: { text: {} } },
+      {
+        name: "mode",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "live", label: "Send while typing" },
+              { value: "send", label: "Send with the Send button" },
+            ],
+          },
+        },
+      },
+      { name: "clear_button", selector: { boolean: {} } },
+      {
+        name: "clear_mode",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "count", label: "Counted DELs" },
+              { value: "hold", label: "Hold DEL" },
+            ],
+          },
+        },
+      },
+      {
+        name: "clear_duration",
+        selector: {
+          number: {
+            min: MIN_KEYBOARD_CLEAR_DURATION,
+            max: MAX_KEYBOARD_CLEAR_DURATION,
+            step: 0.1,
+            mode: "box",
+            unit_of_measurement: "s",
+          },
+        },
+      },
+      {
+        name: "clear_hold",
+        selector: {
+          number: {
+            min: MIN_KEYBOARD_CLEAR_HOLD,
+            max: MAX_KEYBOARD_CLEAR_HOLD,
+            step: 0.1,
+            mode: "box",
+            unit_of_measurement: "s",
+          },
+        },
+      },
+      { name: "clear_on_send", selector: { boolean: {} } },
+    ];
+    const labels: Record<string, string> = {
+      placeholder: "Placeholder",
+      mode: "Send mode",
+      clear_button: "Show Clear button",
+      clear_mode: "Clear mode",
+      clear_duration: "Counted clear duration",
+      clear_hold: "Hold clear duration",
+      clear_on_send: "Clear field after Send",
+    };
+    return html`
+      <ha-form
+        .hass=${this.hass}
+        .data=${data}
+        .schema=${schema}
+        .computeLabel=${(s: { name: string }) => labels[s.name] ?? s.name}
+        @value-changed=${(ev: CustomEvent) => {
+          const v = ev.detail.value;
+          const keyboard: KeyboardConfig = {};
+          if (
+            typeof v.placeholder === "string" &&
+            v.placeholder &&
+            v.placeholder !== DEFAULT_KEYBOARD_PLACEHOLDER
+          ) {
+            keyboard.placeholder = v.placeholder;
+          }
+          if (v.mode === "send") keyboard.mode = "send";
+          if (v.clear_button === false) keyboard.clear_button = false;
+          if (v.clear_mode === "hold") keyboard.clear_mode = "hold";
+          if (typeof v.clear_duration === "number" && v.clear_duration !== DEFAULT_KEYBOARD_CLEAR_DURATION) {
+            keyboard.clear_duration = Math.min(
+              MAX_KEYBOARD_CLEAR_DURATION,
+              Math.max(MIN_KEYBOARD_CLEAR_DURATION, v.clear_duration),
+            );
+          }
+          if (typeof v.clear_hold === "number" && v.clear_hold !== DEFAULT_KEYBOARD_CLEAR_HOLD) {
+            keyboard.clear_hold = Math.min(
+              MAX_KEYBOARD_CLEAR_HOLD,
+              Math.max(MIN_KEYBOARD_CLEAR_HOLD, v.clear_hold),
+            );
+          }
+          if (v.clear_on_send === false) keyboard.clear_on_send = false;
+          const config = { ...this._config! };
+          if (Object.keys(keyboard).length) config.keyboard = keyboard;
+          else delete config.keyboard;
+          this._emit(this._withOrderedKeys(config));
+        }}
+      ></ha-form>
     `;
   }
 
@@ -427,6 +560,13 @@ export class GoogleTvRemoteCardEditor extends LitElement {
     const rows = this._rows;
     return html`
       <div class="section">${this._renderGeneral()}</div>
+      <div class="section">
+        <div class="section-title">Keyboard</div>
+        ${this._renderKeyboardSettings()}
+        <p class="hint">
+          Add the <code>keyboard</code> button to a row of buttons. Tapping it turns that row into the text field.
+        </p>
+      </div>
       <div class="section">
         <div class="section-title">Layout</div>
         ${rows.map((row, i) => this._renderRow(row, i, rows.length))}
