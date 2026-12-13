@@ -7,6 +7,8 @@ export interface ButtonDef {
   command?: string;
   /** Custom action, used instead of `command`. */
   action?: (ctx: ActionContext) => Promise<unknown>;
+  /** Repeat the command continuously while held. */
+  repeatable?: boolean;
 }
 
 export interface ActionContext {
@@ -34,6 +36,7 @@ export const BUTTONS: Record<string, ButtonDef> = {
   power: {
     icon: "mdi:power",
     name: "Power",
+    command: "POWER",
     action: ({ hass, mediaPlayer }) => hass.callService("media_player", "toggle", { entity_id: mediaPlayer }),
   },
   source: { icon: "mdi:import", name: "Input", command: "TV_INPUT" },
@@ -47,24 +50,24 @@ export const BUTTONS: Record<string, ButtonDef> = {
   assistant: { icon: "mdi:microphone", name: "Assistant", command: "ASSIST" },
   captions: { icon: "mdi:closed-caption", name: "Captions", command: "CAPTIONS" },
 
-  up: { icon: "mdi:chevron-up", name: "Up", command: "DPAD_UP" },
-  down: { icon: "mdi:chevron-down", name: "Down", command: "DPAD_DOWN" },
-  left: { icon: "mdi:chevron-left", name: "Left", command: "DPAD_LEFT" },
-  right: { icon: "mdi:chevron-right", name: "Right", command: "DPAD_RIGHT" },
+  up: { icon: "mdi:chevron-up", name: "Up", command: "DPAD_UP", repeatable: true },
+  down: { icon: "mdi:chevron-down", name: "Down", command: "DPAD_DOWN", repeatable: true },
+  left: { icon: "mdi:chevron-left", name: "Left", command: "DPAD_LEFT", repeatable: true },
+  right: { icon: "mdi:chevron-right", name: "Right", command: "DPAD_RIGHT", repeatable: true },
   ok: { icon: "mdi:circle-outline", name: "OK", command: "DPAD_CENTER" },
 
-  volume_up: { icon: "mdi:volume-plus", name: "Volume up", command: "VOLUME_UP" },
-  volume_down: { icon: "mdi:volume-minus", name: "Volume down", command: "VOLUME_DOWN" },
+  volume_up: { icon: "mdi:volume-plus", name: "Volume up", command: "VOLUME_UP", repeatable: true },
+  volume_down: { icon: "mdi:volume-minus", name: "Volume down", command: "VOLUME_DOWN", repeatable: true },
   mute: { icon: "mdi:volume-mute", name: "Mute", command: "MUTE" },
-  channel_up: { icon: "mdi:arrow-up-bold", name: "Channel up", command: "CHANNEL_UP" },
-  channel_down: { icon: "mdi:arrow-down-bold", name: "Channel down", command: "CHANNEL_DOWN" },
+  channel_up: { icon: "mdi:arrow-up-bold", name: "Channel up", command: "CHANNEL_UP", repeatable: true },
+  channel_down: { icon: "mdi:arrow-down-bold", name: "Channel down", command: "CHANNEL_DOWN", repeatable: true },
 
   play_pause: { icon: "mdi:play-pause", name: "Play/Pause", command: "MEDIA_PLAY_PAUSE" },
   play: { icon: "mdi:play", name: "Play", command: "MEDIA_PLAY" },
   pause: { icon: "mdi:pause", name: "Pause", command: "MEDIA_PAUSE" },
   stop: { icon: "mdi:stop", name: "Stop", command: "MEDIA_STOP" },
-  rewind: { icon: "mdi:rewind", name: "Rewind", command: "MEDIA_REWIND" },
-  fast_forward: { icon: "mdi:fast-forward", name: "Fast forward", command: "MEDIA_FAST_FORWARD" },
+  rewind: { icon: "mdi:rewind", name: "Rewind", command: "MEDIA_REWIND", repeatable: true },
+  fast_forward: { icon: "mdi:fast-forward", name: "Fast forward", command: "MEDIA_FAST_FORWARD", repeatable: true },
   previous: { icon: "mdi:skip-previous", name: "Previous", command: "MEDIA_PREVIOUS" },
   next: { icon: "mdi:skip-next", name: "Next", command: "MEDIA_NEXT" },
 };

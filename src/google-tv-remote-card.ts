@@ -7,6 +7,10 @@ import type { DeviceConfig, DpadCorner, HomeAssistant, GoogleTvRemoteCardConfig 
 
 export const CARD_VERSION = "0.5.0";
 
+const HOLD_DELAY_MS = 500;
+const REPEAT_INTERVAL_MS = 100;
+const LONG_PRESS_SECS = 1;
+
 console.info(
   `%c GOOGLE-TV-REMOTE-CARD %c v${CARD_VERSION} `,
   "color: white; background: #4285f4; font-weight: 700;",
@@ -21,6 +25,29 @@ export class GoogleTvRemoteCard extends LitElement {
   @state() private _selected = 0;
   /** Volume the user is dragging to, shown until the TV reports back. */
   @state() private _pendingVolume?: number;
+
+  private _holdTimeout?: ReturnType<typeof setTimeout>;
+  private _repeatTimeout?: ReturnType<typeof setTimeout>;
+  private _holdTriggered = false;
+  private _holdingButton?: ResolvedButton;
+  private _holdSession = 0;
+  private _pointerStart?: { x: number; y: number };
+
+  private readonly _onWindowPointerEnd = (): void => {
+    this._clearHold();
+  };
+
+  private readonly _onWindowPointerMove = (ev: PointerEvent): void => {
+    if (!this._pointerStart) return;
+    if (Math.hypot(ev.clientX - this._pointerStart.x, ev.clientY - this._pointerStart.y) > 10) {
+      this._clearHold();
+    }
+  };
+
+  public disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this._clearHold();
+  }
 
   public setConfig(config: GoogleTvRemoteCardConfig): void {
     if (!config) throw new Error("Invalid configuration");
@@ -109,8 +136,84 @@ export class GoogleTvRemoteCard extends LitElement {
     }
   }
 
-  private _haptic(): void {
-    this.dispatchEvent(new CustomEvent("haptic", { detail: "light", bubbles: true, composed: true }));
+  private _haptic(type: "light" | "medium" = "light"): void {
+    this.dispatchEvent(new CustomEvent("haptic", { detail: type, bubbles: true, composed: true }));
+  }
+
+  private _clearHold(): void {
+    this._holdSession++;
+    if (this._holdTimeout !== undefined) {
+      clearTimeout(this._holdTimeout);
+      this._holdTimeout = undefined;
+    }
+    if (this._repeatTimeout !== undefined) {
+      clearTimeout(this._repeatTimeout);
+      this._repeatTimeout = undefined;
+    }
+    this._holdingButton = undefined;
+    this._pointerStart = undefined;
+    window.removeEventListener("pointerup", this._onWindowPointerEnd);
+    window.removeEventListener("pointercancel", this._onWindowPointerEnd);
+    window.removeEventListener("pointermove", this._onWindowPointerMove);
+    window.removeEventListener("blur", this._onWindowPointerEnd);
+  }
+
+  private _scheduleRepeat(button: ResolvedButton, session: number): void {
+    if (session !== this._holdSession) return;
+    this._repeatTimeout = setTimeout(() => {
+      if (session !== this._holdSession) return;
+      void this._press(button);
+      this._scheduleRepeat(button, session);
+    }, REPEAT_INTERVAL_MS);
+  }
+
+  private _onPointerDown(ev: PointerEvent, button: ResolvedButton): void {
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    this._clearHold();
+    const session = this._holdSession;
+    this._holdTriggered = false;
+    this._holdingButton = button;
+    this._pointerStart = { x: ev.clientX, y: ev.clientY };
+    window.addEventListener("pointerup", this._onWindowPointerEnd);
+    window.addEventListener("pointercancel", this._onWindowPointerEnd);
+    window.addEventListener("pointermove", this._onWindowPointerMove, { passive: true });
+    window.addEventListener("blur", this._onWindowPointerEnd);
+
+    if (button.repeatable) {
+      this._holdTimeout = setTimeout(() => {
+        if (session !== this._holdSession) return;
+        this._holdTriggered = true;
+        void this._press(button);
+        this._scheduleRepeat(button, session);
+      }, HOLD_DELAY_MS);
+      return;
+    }
+
+    const canLongPress = !!(button.hold_command || button.hold_service || (button.command && !button.service));
+    if (!canLongPress) return;
+
+    this._holdTimeout = setTimeout(() => {
+      if (session !== this._holdSession) return;
+      this._holdTriggered = true;
+      this._haptic("medium");
+      void this._press(button, true, false);
+    }, HOLD_DELAY_MS);
+  }
+
+  private _onPointerUp(button: ResolvedButton): void {
+    const wasHolding = this._holdingButton === button;
+    const triggered = this._holdTriggered;
+    this._clearHold();
+    if (wasHolding && !triggered) {
+      void this._press(button);
+    }
+  }
+
+  private _onButtonClick(ev: MouseEvent, button: ResolvedButton): void {
+    // Pointer interactions are handled via pointerdown/pointerup; keep click for keyboard activation.
+    if (ev.detail === 0) {
+      void this._press(button);
+    }
   }
 
   /** Shows a Home Assistant toast at the bottom of the screen. */
@@ -129,12 +232,28 @@ export class GoogleTvRemoteCard extends LitElement {
     }
   }
 
-  private async _press(button: ResolvedButton): Promise<void> {
+  private async _press(button: ResolvedButton, isHold = false, haptic = true): Promise<void> {
     if (!this.hass || !this._config) return;
-    this._haptic();
+    if (haptic && !isHold) this._haptic();
     const hass = this.hass;
     const remote = this._remoteEntity;
     await this._call(button.name, async () => {
+      if (isHold) {
+        if (button.hold_service) {
+          const [domain, service] = button.hold_service.split(".");
+          await hass.callService(domain, service, button.hold_data ?? {});
+        } else if (button.hold_command && remote) {
+          await hass.callService("remote", "send_command", { entity_id: remote, command: button.hold_command });
+        } else if (button.command && remote) {
+          await hass.callService("remote", "send_command", {
+            entity_id: remote,
+            command: button.command,
+            hold_secs: LONG_PRESS_SECS,
+          });
+        }
+        return;
+      }
+
       if (button.builtin) {
         await BUTTONS[button.builtin].action?.({ hass, mediaPlayer: this._device.entity, remote });
       } else if (button.service) {
@@ -175,7 +294,11 @@ export class GoogleTvRemoteCard extends LitElement {
         title=${button.name}
         aria-label=${button.name}
         ?disabled=${disabled}
-        @click=${() => this._press(button)}
+        @pointerdown=${(ev: PointerEvent) => this._onPointerDown(ev, button)}
+        @pointerup=${() => this._onPointerUp(button)}
+        @pointercancel=${() => this._clearHold()}
+        @contextmenu=${(ev: Event) => ev.preventDefault()}
+        @click=${(ev: MouseEvent) => this._onButtonClick(ev, button)}
       >
         ${button.key === "ok" ? html`<span class="label">OK</span>` : html`<ha-icon .icon=${button.icon}></ha-icon>`}
       </button>
@@ -490,6 +613,10 @@ export class GoogleTvRemoteCard extends LitElement {
       align-items: center;
       justify-content: center;
       cursor: pointer;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      touch-action: manipulation;
       -webkit-tap-highlight-color: transparent;
       backdrop-filter: blur(20px) saturate(180%);
       -webkit-backdrop-filter: blur(20px) saturate(180%);
@@ -731,6 +858,10 @@ export class GoogleTvRemoteCard extends LitElement {
       color: var(--gtv-ink);
       font: inherit;
       cursor: pointer;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      touch-action: manipulation;
       -webkit-tap-highlight-color: transparent;
     }
     .app-icon {
