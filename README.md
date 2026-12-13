@@ -255,6 +255,8 @@ rows:
 
 `command` is sent with `remote.send_command`, so any key the [Android TV Remote integration](https://www.home-assistant.io/integrations/androidtv_remote/#remote) supports works (for example `PROG_RED`, `DVR`, `KEYCODE_TV`). Icons come from [Material Design Icons](https://pictogrammers.com/library/mdi/).
 
+Holding navigation, volume, channel, or seek buttons repeats them continuously while held; holding other command buttons (such as `power`, `ok`, `home`, or `back`) sends an Android TV long-press (`hold_secs: 1`). Custom buttons also accept `hold_command`, `hold_service`, `hold_data`, and `repeat: true`.
+
 ### Apps
 
 | Name | | Name | | Name |

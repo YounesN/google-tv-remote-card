@@ -9,6 +9,10 @@ export interface ResolvedButton {
   command?: string;
   service?: string;
   data?: Record<string, unknown>;
+  hold_command?: string;
+  hold_service?: string;
+  hold_data?: Record<string, unknown>;
+  repeatable?: boolean;
   /** Name of a built-in button whose custom action should run. */
   builtin?: string;
 }
@@ -46,13 +50,23 @@ function resolveButton(ref: ButtonRef, index: number): ResolvedButton {
     if (!def) {
       throw new Error(`Unknown button "${ref}". Valid buttons: ${Object.keys(BUTTONS).join(", ")}`);
     }
-    return { key: ref, icon: def.icon, name: def.name, command: def.command, builtin: def.action ? ref : undefined };
+    return {
+      key: ref,
+      icon: def.icon,
+      name: def.name,
+      command: def.command,
+      repeatable: def.repeatable,
+      builtin: def.action ? ref : undefined,
+    };
   }
   if (!ref || typeof ref !== "object" || (!ref.command && !ref.service)) {
     throw new Error("A custom button needs either `command` (an Android TV key) or `service`.");
   }
   if (ref.service && !/^[a-z0-9_]+\.[a-z0-9_]+$/.test(ref.service)) {
     throw new Error(`Invalid service "${ref.service}". Use the form domain.service, e.g. script.turn_on.`);
+  }
+  if (ref.hold_service && !/^[a-z0-9_]+\.[a-z0-9_]+$/.test(ref.hold_service)) {
+    throw new Error(`Invalid hold_service "${ref.hold_service}". Use the form domain.service, e.g. script.turn_on.`);
   }
   return {
     key: `custom-${index}`,
@@ -61,6 +75,10 @@ function resolveButton(ref: ButtonRef, index: number): ResolvedButton {
     command: ref.command,
     service: ref.service,
     data: ref.data,
+    hold_command: ref.hold_command,
+    hold_service: ref.hold_service,
+    hold_data: ref.hold_data,
+    repeatable: ref.repeat,
   };
 }
 
