@@ -238,12 +238,12 @@ rows:
 
 #### Typing on the TV
 
-The two keyboard buttons open a text box under their row. Use them in any search or text field on the TV: select the field with the remote first, then type.
+The two keyboard buttons open a text box in a pop-up over the card. Use them in any search or text field on the TV: select the field with the remote first, then type.
 
 - `keyboard` sends what you typed as one piece of text when you press **Send** (or Enter on your keyboard). This is the quickest way to search for a title.
 - `keyboard_live` sends each letter as you type it, and deleting in the box deletes on the TV. Use it when the TV suggests results as you type.
 
-Both have a **Delete** key, an **Enter** key that submits the field on the TV, and a close button. Press the keyboard button again to close it.
+Both have a **Delete** key and an **Enter** key that submits the field on the TV. Close the pop-up with its close button, by tapping outside it, or with Escape.
 
 ```yaml
 rows:

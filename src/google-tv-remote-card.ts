@@ -21,10 +21,8 @@ export class GoogleTvRemoteCard extends LitElement {
   @state() private _selected = 0;
   /** Volume the user is dragging to, shown until the TV reports back. */
   @state() private _pendingVolume?: number;
-  /** The open keyboard panel and the row it shows under. */
-  @state() private _keyboard?: { mode: KeyboardMode; row: number };
-  /** Index of the row being rendered, so a keyboard button knows where to open its panel. */
-  private _renderingRow = 0;
+  /** The keyboard pop-up that's open, if any. */
+  @state() private _keyboard?: KeyboardMode;
   /** What the live keyboard's text box held after the last change. */
   private _liveText = "";
   /** Keeps live key presses in the order they were typed. */
@@ -144,11 +142,11 @@ export class GoogleTvRemoteCard extends LitElement {
     }
   }
 
-  private async _press(button: ResolvedButton, row: number): Promise<void> {
+  private async _press(button: ResolvedButton): Promise<void> {
     if (!this.hass || !this._config) return;
     this._haptic();
     if (button.keyboard) {
-      this._toggleKeyboard(button.keyboard, row);
+      this._openKeyboard(button.keyboard);
       return;
     }
     const hass = this.hass;
@@ -165,13 +163,8 @@ export class GoogleTvRemoteCard extends LitElement {
     });
   }
 
-  private _toggleKeyboard(mode: KeyboardMode, row: number): void {
-    const open = this._keyboard;
-    if (open && open.mode === mode && open.row === row) {
-      this._keyboard = undefined;
-      return;
-    }
-    this._keyboard = { mode, row };
+  private _openKeyboard(mode: KeyboardMode): void {
+    this._keyboard = mode;
     this._liveText = "";
     const input = this.renderRoot.querySelector<HTMLInputElement>(".keyboard input");
     if (input) input.value = "";
@@ -205,9 +198,15 @@ export class GoogleTvRemoteCard extends LitElement {
     this._sendCommands(commands);
   }
 
+  private _closeKeyboard(): void {
+    this._keyboard = undefined;
+  }
+
   private _onLiveKeydown(ev: KeyboardEvent): void {
     const input = ev.target as HTMLInputElement;
-    if (ev.key === "Enter") {
+    if (ev.key === "Escape") {
+      this._closeKeyboard();
+    } else if (ev.key === "Enter") {
       ev.preventDefault();
       this._sendKey("ENTER");
       input.value = "";
@@ -219,7 +218,9 @@ export class GoogleTvRemoteCard extends LitElement {
   }
 
   private _onSendKeydown(ev: KeyboardEvent): void {
-    if (ev.key === "Enter" && !ev.isComposing) {
+    if (ev.key === "Escape") {
+      this._closeKeyboard();
+    } else if (ev.key === "Enter" && !ev.isComposing) {
       ev.preventDefault();
       this._sendText();
     }
@@ -240,40 +241,48 @@ export class GoogleTvRemoteCard extends LitElement {
     this._sendCommands([key], key === "DEL" ? "Delete" : "Enter");
   }
 
+  /** The keyboard pop-up, drawn over the card with the remote dimmed behind it. */
   private _renderKeyboard(mode: KeyboardMode): TemplateResult {
     const live = mode === "live";
     const disabled = !this._remoteEntity;
+    const title = live ? BUTTONS.keyboard_live.name : BUTTONS.keyboard.name;
     return html`
-      <div class="keyboard">
-        <div class="keyboard-field">
-          <input
-            type="text"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-            enterkeyhint=${live ? "enter" : "send"}
-            aria-label=${live ? "Type on the TV" : "Text to send to the TV"}
-            placeholder=${live ? "Each letter goes to the TV" : "Type, then send"}
-            ?disabled=${disabled}
-            @input=${live ? this._onLiveInput : nothing}
-            @keydown=${live ? this._onLiveKeydown : this._onSendKeydown}
-          />
-          ${live
-            ? nothing
-            : html`<button class="key key-send" title="Send" aria-label="Send" ?disabled=${disabled} @click=${this._sendText}>
-                <ha-icon .icon=${"mdi:send"}></ha-icon>
-              </button>`}
-        </div>
-        <div class="keyboard-keys">
-          <button class="key" title="Delete" aria-label="Delete" ?disabled=${disabled} @click=${() => this._sendKey("DEL")}>
-            <ha-icon .icon=${"mdi:backspace-outline"}></ha-icon>
-          </button>
-          <button class="key" title="Enter" aria-label="Enter" ?disabled=${disabled} @click=${() => this._sendKey("ENTER")}>
-            <ha-icon .icon=${"mdi:keyboard-return"}></ha-icon>
-          </button>
-          <button class="key" title="Close keyboard" aria-label="Close keyboard" @click=${() => (this._keyboard = undefined)}>
-            <ha-icon .icon=${"mdi:close"}></ha-icon>
-          </button>
+      <div class="kb-overlay" @click=${(ev: Event) => ev.target === ev.currentTarget && this._closeKeyboard()}>
+        <div class="keyboard" role="dialog" aria-modal="true" aria-label=${title}>
+          <div class="keyboard-title">
+            <ha-icon .icon=${live ? BUTTONS.keyboard_live.icon : BUTTONS.keyboard.icon}></ha-icon>
+            <span class="keyboard-name">${title}</span>
+            <button class="key key-close" title="Close" aria-label="Close keyboard" @click=${this._closeKeyboard}>
+              <ha-icon .icon=${"mdi:close"}></ha-icon>
+            </button>
+          </div>
+          <div class="keyboard-field">
+            <input
+              type="text"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              enterkeyhint=${live ? "enter" : "send"}
+              aria-label=${live ? "Type on the TV" : "Text to send to the TV"}
+              placeholder=${live ? "Each letter goes to the TV" : "Type, then press send"}
+              ?disabled=${disabled}
+              @input=${live ? this._onLiveInput : nothing}
+              @keydown=${live ? this._onLiveKeydown : this._onSendKeydown}
+            />
+            ${live
+              ? nothing
+              : html`<button class="key key-send" title="Send" aria-label="Send" ?disabled=${disabled} @click=${this._sendText}>
+                  <ha-icon .icon=${"mdi:send"}></ha-icon>
+                </button>`}
+          </div>
+          <div class="keyboard-keys">
+            <button class="key" title="Delete" aria-label="Delete" ?disabled=${disabled} @click=${() => this._sendKey("DEL")}>
+              <ha-icon .icon=${"mdi:backspace-outline"}></ha-icon>
+            </button>
+            <button class="key" title="Enter" aria-label="Enter" ?disabled=${disabled} @click=${() => this._sendKey("ENTER")}>
+              <ha-icon .icon=${"mdi:keyboard-return"}></ha-icon>
+            </button>
+          </div>
         </div>
       </div>
     `;
@@ -302,16 +311,14 @@ export class GoogleTvRemoteCard extends LitElement {
   private _renderButton(button: ResolvedButton, extraClass = ""): TemplateResult {
     const needsRemote = !!button.command && !button.service && !button.builtin;
     const disabled = (needsRemote || !!button.keyboard) && !this._remoteEntity;
-    const row = this._renderingRow;
-    const open = !!button.keyboard && this._keyboard?.mode === button.keyboard && this._keyboard.row === row;
     return html`
       <button
-        class="btn ${extraClass} btn-${button.key} ${open ? "active" : ""}"
+        class="btn ${extraClass} btn-${button.key}"
         title=${button.name}
         aria-label=${button.name}
         ?disabled=${disabled}
-        aria-expanded=${button.keyboard ? (open ? "true" : "false") : nothing}
-        @click=${() => this._press(button, row)}
+        aria-haspopup=${button.keyboard ? "dialog" : nothing}
+        @click=${() => this._press(button)}
       >
         ${button.key === "ok" ? html`<span class="label">OK</span>` : html`<ha-icon .icon=${button.icon}></ha-icon>`}
       </button>
@@ -408,13 +415,7 @@ export class GoogleTvRemoteCard extends LitElement {
     `;
   }
 
-  private _renderRow(row: ResolvedRow, index: number): TemplateResult {
-    this._renderingRow = index;
-    const keyboard = this._keyboard?.row === index ? this._renderKeyboard(this._keyboard.mode) : nothing;
-    return html`${this._renderRowContent(row)}${keyboard}`;
-  }
-
-  private _renderRowContent(row: ResolvedRow): TemplateResult {
+  private _renderRow(row: ResolvedRow): TemplateResult {
     switch (row.type) {
       case "buttons":
         return html`<div class="row">${row.buttons.map((b) => this._renderButton(b))}</div>`;
@@ -474,7 +475,7 @@ export class GoogleTvRemoteCard extends LitElement {
     const name = this._deviceName(device);
     const isOn = this._isOn(device.entity);
     return html`
-      <ha-card class=${isOn ? "on" : "off"}>
+      <ha-card class="${isOn ? "on" : "off"} ${this._keyboard ? "kb-open" : ""}">
         ${this._renderSwitcher()}
         ${this._showHeader
           ? html`<div class="header">
@@ -487,7 +488,8 @@ export class GoogleTvRemoteCard extends LitElement {
           : html`<div class="warning">
               No remote entity found for ${device.entity}. Set <code>remote_entity</code> in the card config.
             </div>`}
-        <div class="rows">${this._rows.map((row, i) => this._renderRow(row, i))}</div>
+        <div class="rows">${this._rows.map((row) => this._renderRow(row))}</div>
+        ${this._keyboard ? this._renderKeyboard(this._keyboard) : nothing}
       </ha-card>
     `;
   }
@@ -509,6 +511,11 @@ export class GoogleTvRemoteCard extends LitElement {
       padding: 20px;
       border-radius: var(--ha-card-border-radius, 24px);
       overflow: hidden;
+      position: relative;
+    }
+    /* Room for the keyboard pop-up on a card with only a row or two. */
+    ha-card.kb-open {
+      min-height: 230px;
     }
     ha-icon {
       --mdc-icon-size: 24px;
@@ -923,14 +930,65 @@ export class GoogleTvRemoteCard extends LitElement {
       transform: scale(0.92);
       transition-duration: 0.08s;
     }
-    /* Keyboard panel: a text box with delete, enter and close keys. */
+    /* Keyboard pop-up: a sheet over the card, with the remote dimmed and blurred behind it. */
+    .kb-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      padding: 16px;
+      background: color-mix(in srgb, var(--card-background-color, #fff) 55%, transparent);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      animation: gtv-fade 0.18s ease-out;
+    }
     .keyboard {
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      padding: 10px;
+      gap: 12px;
+      padding: 14px;
       border-radius: 22px;
-      background: var(--gtv-surface);
+      background: var(--card-background-color, #fff);
+      box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--gtv-ink) 8%, transparent),
+        0 12px 32px -6px color-mix(in srgb, #000 35%, transparent);
+      animation: gtv-pop 0.24s var(--gtv-ease);
+    }
+    @keyframes gtv-fade {
+      from {
+        opacity: 0;
+      }
+    }
+    @keyframes gtv-pop {
+      from {
+        opacity: 0;
+        transform: translateY(-8px) scale(0.97);
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .kb-overlay,
+      .keyboard {
+        animation: none;
+      }
+    }
+    .keyboard-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .keyboard-title > ha-icon {
+      color: var(--gtv-accent);
+    }
+    .keyboard-name {
+      flex: 1;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .key.key-close {
+      flex: 0 0 36px;
+      height: 36px;
     }
     .keyboard-field {
       display: flex;
