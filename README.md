@@ -169,7 +169,7 @@ Each entry in `rows` is one row of the remote:
 | Row | What it shows |
 | --- | --- |
 | `[power, source, home, back]` | A row with any buttons you list (see [Buttons](#buttons)). |
-| `dpad` | The round clickpad: up, down, left, right and OK. Optional buttons can go in its corners, see [D-pad corners](#d-pad-corners). |
+| `dpad` | The round clickpad: up, down, left, right and OK. Optional buttons can go in its corners, see [D-pad corners](#d-pad-corners). Add `style: gesture` for a swipe touchpad instead, see [Gesture D-pad](#gesture-d-pad). |
 | `volume: buttons` | Volume down, mute and volume up in one pill. Shorthand: `volume`. |
 | `volume: slider` | A volume slider with a mute button. Shorthand: `volume_slider`. |
 | `media` | Rewind, play/pause, fast forward. |
@@ -193,6 +193,25 @@ rows:
 ```
 
 Each corner takes any [button name](#buttons) or a [custom button](#custom-buttons). Corners you leave out stay empty, so `dpad: { top_left: back }` adds just a Back button. Corners can also be picked in the visual editor.
+
+#### Gesture D-pad
+
+Prefer swiping, like the Google TV phone app? Set `style: gesture` and the clickpad becomes a touch surface:
+
+- **Swipe** up, down, left or right to move. A longer swipe moves several steps, one for every 40 pixels or so.
+- **Tap** anywhere for OK.
+- **Hold** still for about half a second for a long press of OK (opens the menu for the item you're on).
+- **Swipe to an edge and keep your finger there** to keep moving that way, handy in long lists.
+
+```yaml
+rows:
+  - dpad:
+      style: gesture
+      top_left: back
+      top_right: home
+```
+
+Corner buttons work the same as with the clickpad. With a keyboard, the arrow keys and Enter also work once the touchpad is focused. The style can be picked in the visual editor too.
 
 #### Centered apps
 

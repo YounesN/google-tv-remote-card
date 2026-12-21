@@ -3,15 +3,61 @@ import { property, state } from "lit/decorators.js";
 import { DPAD_CORNERS, resolveDevices, resolveRows, type ResolvedApp, type ResolvedButton, type ResolvedRow } from "./config";
 import { BUTTONS, type KeyboardMode } from "./presets";
 import "./editor";
-import type { DeviceConfig, DpadCorner, HomeAssistant, GoogleTvRemoteCardConfig } from "./types";
+import type { DeviceConfig, DpadCorner, DpadStyle, HomeAssistant, GoogleTvRemoteCardConfig } from "./types";
 
-export const CARD_VERSION = "0.6.0";
+export const CARD_VERSION = "0.7.0";
 
 console.info(
   `%c GOOGLE-TV-REMOTE-CARD %c v${CARD_VERSION} `,
   "color: white; background: #4285f4; font-weight: 700;",
   "color: #4285f4; background: white; font-weight: 700;",
 );
+
+type GestureDir = "up" | "down" | "left" | "right";
+type GestureCommand = "DPAD_UP" | "DPAD_DOWN" | "DPAD_LEFT" | "DPAD_RIGHT" | "DPAD_CENTER";
+
+interface GestureTouch {
+  id: number;
+  startX: number;
+  startY: number;
+  /** Where the next step is measured from. Moves forward with each step sent. */
+  anchorX: number;
+  anchorY: number;
+  lastX: number;
+  lastY: number;
+  steps: number;
+  dir?: GestureDir;
+  long: boolean;
+  holdTimer?: number;
+  repeatTimer?: number;
+}
+
+const GESTURE_KEYS: Record<GestureDir, GestureCommand> = {
+  up: "DPAD_UP",
+  down: "DPAD_DOWN",
+  left: "DPAD_LEFT",
+  right: "DPAD_RIGHT",
+};
+const GESTURE_NAMES: Record<GestureCommand, string> = {
+  DPAD_UP: "Up",
+  DPAD_DOWN: "Down",
+  DPAD_LEFT: "Left",
+  DPAD_RIGHT: "Right",
+  DPAD_CENTER: "OK",
+};
+/** Pixels of swipe for one step. */
+const GESTURE_STEP = 40;
+/** A touch that moves less than this and lifts counts as a tap. */
+const GESTURE_TAP_SLOP = 10;
+const GESTURE_LONG_PRESS_MS = 550;
+/** How long the TV sees OK held down for a long press. */
+const GESTURE_HOLD_SECS = 1;
+/** Holding still this long after a swipe starts repeating it. */
+const GESTURE_REPEAT_DELAY_MS = 450;
+const GESTURE_REPEAT_MS = 180;
+const GESTURE_MAX_PENDING = 4;
+/** The outer share of the pad that counts as its edge for repeating. */
+const GESTURE_EDGE = 0.22;
 
 export class GoogleTvRemoteCard extends LitElement {
   @property({ attribute: false }) public hass?: HomeAssistant;
@@ -28,6 +74,10 @@ export class GoogleTvRemoteCard extends LitElement {
   /** Keeps live key presses in the order they were typed. */
   private _sendQueue: Promise<void> = Promise.resolve();
   private _focusKeyboard = false;
+  /** The finger on the gesture pad, while it's down. */
+  private _touch?: GestureTouch;
+  /** Gesture commands sent but not finished yet. Fast swipes beyond a few are dropped so the TV doesn't lag behind. */
+  private _gesturePending = 0;
 
   public setConfig(config: GoogleTvRemoteCardConfig): void {
     if (!config) throw new Error("Invalid configuration");
@@ -325,7 +375,7 @@ export class GoogleTvRemoteCard extends LitElement {
     `;
   }
 
-  private _renderDpad(corners: Partial<Record<DpadCorner, ResolvedButton>>): TemplateResult {
+  private _renderDpad(style: DpadStyle, corners: Partial<Record<DpadCorner, ResolvedButton>>): TemplateResult {
     const b = (key: string): ResolvedButton => ({ key, ...BUTTONS[key] });
     return html`
       <div class="dpad">
@@ -333,13 +383,208 @@ export class GoogleTvRemoteCard extends LitElement {
           const button = corners[corner];
           return button ? this._renderButton(button, `corner corner-${corner.replace("_", "-")}`) : nothing;
         })}
-        <div class="clickpad">
-          ${this._renderButton(b("up"), "pad pad-up")} ${this._renderButton(b("left"), "pad pad-left")}
-          ${this._renderButton(b("right"), "pad pad-right")} ${this._renderButton(b("down"), "pad pad-down")}
-          ${this._renderButton(b("ok"), "pad-ok")}
-        </div>
+        ${style === "gesture"
+          ? this._renderGesturePad()
+          : html`<div class="clickpad">
+              ${this._renderButton(b("up"), "pad pad-up")} ${this._renderButton(b("left"), "pad pad-left")}
+              ${this._renderButton(b("right"), "pad pad-right")} ${this._renderButton(b("down"), "pad pad-down")}
+              ${this._renderButton(b("ok"), "pad-ok")}
+            </div>`}
       </div>
     `;
+  }
+
+  /** A touch surface: swipe to move, tap for OK, hold for a long press of OK. */
+  private _renderGesturePad(): TemplateResult {
+    const disabled = !this._remoteEntity;
+    return html`
+      <div
+        class="gesturepad ${disabled ? "disabled" : ""}"
+        role="application"
+        tabindex=${disabled ? "-1" : "0"}
+        aria-label="Touchpad. Swipe to move, tap for OK, hold for a long press. Arrow keys and Enter also work."
+        aria-disabled=${disabled ? "true" : "false"}
+        @pointerdown=${this._onPadDown}
+        @pointermove=${this._onPadMove}
+        @pointerup=${this._onPadUp}
+        @pointercancel=${this._onPadCancel}
+        @lostpointercapture=${this._onPadCancel}
+        @keydown=${this._onPadKey}
+        @contextmenu=${(ev: Event) => ev.preventDefault()}
+      >
+        <span class="gp-hint"><ha-icon .icon=${"mdi:gesture-swipe"}></ha-icon>Swipe · Tap · Hold</span>
+        <span class="gp-edge gp-edge-up"><ha-icon .icon=${"mdi:chevron-up"}></ha-icon></span>
+        <span class="gp-edge gp-edge-down"><ha-icon .icon=${"mdi:chevron-down"}></ha-icon></span>
+        <span class="gp-edge gp-edge-left"><ha-icon .icon=${"mdi:chevron-left"}></ha-icon></span>
+        <span class="gp-edge gp-edge-right"><ha-icon .icon=${"mdi:chevron-right"}></ha-icon></span>
+        <span class="gp-dot"></span>
+      </div>
+    `;
+  }
+
+  /** Sends one gesture key press, skipping it if too many are still on their way. */
+  private _gestureSend(command: GestureCommand, hold = false): void {
+    const remote = this._remoteEntity;
+    const hass = this.hass;
+    if (!hass || !remote) return;
+    if (!hold && this._gesturePending >= GESTURE_MAX_PENDING) return;
+    this._haptic();
+    this._gesturePending++;
+    const data: Record<string, unknown> = { entity_id: remote, command, delay_secs: 0 };
+    if (hold) data.hold_secs = GESTURE_HOLD_SECS;
+    this._sendQueue = this._sendQueue
+      .then(() => this._call(GESTURE_NAMES[command], () => hass.callService("remote", "send_command", data)))
+      .finally(() => this._gesturePending--);
+  }
+
+  /** Lights up the pad's edge in the direction just sent, or the center for OK. */
+  private _gestureFlash(pad: HTMLElement, what: string): void {
+    const el = pad.querySelector<HTMLElement>(what === "ok" ? ".gp-dot" : `.gp-edge-${what}`);
+    if (!el) return;
+    el.classList.remove("flash");
+    void el.offsetWidth; // restart the animation
+    el.classList.add("flash");
+  }
+
+  private _onPadDown(ev: PointerEvent): void {
+    const pad = ev.currentTarget as HTMLElement;
+    if (!this._remoteEntity || this._touch || (ev.pointerType === "mouse" && ev.button !== 0)) return;
+    ev.preventDefault();
+    try {
+      pad.setPointerCapture(ev.pointerId);
+    } catch {
+      // Some browsers refuse capture for synthetic events; the gesture still works inside the pad.
+    }
+    const touch: GestureTouch = {
+      id: ev.pointerId,
+      startX: ev.clientX,
+      startY: ev.clientY,
+      anchorX: ev.clientX,
+      anchorY: ev.clientY,
+      lastX: ev.clientX,
+      lastY: ev.clientY,
+      steps: 0,
+      long: false,
+    };
+    touch.holdTimer = window.setTimeout(() => {
+      touch.long = true;
+      pad.classList.add("holding");
+      this._gestureSend("DPAD_CENTER", true);
+      this._gestureFlash(pad, "ok");
+    }, GESTURE_LONG_PRESS_MS);
+    this._touch = touch;
+    pad.classList.add("touching");
+    this._moveDot(pad, ev);
+  }
+
+  private _onPadMove(ev: PointerEvent): void {
+    const touch = this._touch;
+    if (!touch || ev.pointerId !== touch.id) return;
+    const pad = ev.currentTarget as HTMLElement;
+    this._moveDot(pad, ev);
+    if (touch.long) return;
+    const travel = Math.hypot(ev.clientX - touch.startX, ev.clientY - touch.startY);
+    if (travel > GESTURE_TAP_SLOP) this._clearHold(touch);
+    const dx = ev.clientX - touch.anchorX;
+    const dy = ev.clientY - touch.anchorY;
+    const horizontal = Math.abs(dx) >= Math.abs(dy);
+    const distance = horizontal ? Math.abs(dx) : Math.abs(dy);
+    touch.lastX = ev.clientX;
+    touch.lastY = ev.clientY;
+    if (distance < GESTURE_STEP) return;
+    const dir: GestureDir = horizontal ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up";
+    // One step per GESTURE_STEP pixels, so a long swipe moves several items.
+    const steps = Math.min(Math.floor(distance / GESTURE_STEP), GESTURE_MAX_PENDING);
+    for (let i = 0; i < steps; i++) this._gestureSend(GESTURE_KEYS[dir]);
+    this._gestureFlash(pad, dir);
+    if (horizontal) {
+      touch.anchorX += Math.sign(dx) * steps * GESTURE_STEP;
+      touch.anchorY = ev.clientY;
+    } else {
+      touch.anchorY += Math.sign(dy) * steps * GESTURE_STEP;
+      touch.anchorX = ev.clientX;
+    }
+    touch.steps += steps;
+    touch.dir = dir;
+    this._restartRepeat(touch, pad);
+  }
+
+  /** True when the finger rests near the pad's edge in the swipe's direction. */
+  private _atEdge(touch: GestureTouch, pad: HTMLElement, dir: GestureDir): boolean {
+    const r = pad.getBoundingClientRect();
+    const x = (touch.lastX - r.left) / r.width;
+    const y = (touch.lastY - r.top) / r.height;
+    const edge = 1 - GESTURE_EDGE;
+    return dir === "up" ? y < GESTURE_EDGE : dir === "down" ? y > edge : dir === "left" ? x < GESTURE_EDGE : x > edge;
+  }
+
+  /** After swiping to the pad's edge, holding the finger there keeps moving the same way, for long lists. */
+  private _restartRepeat(touch: GestureTouch, pad: HTMLElement): void {
+    if (touch.repeatTimer !== undefined) window.clearTimeout(touch.repeatTimer);
+    touch.repeatTimer = undefined;
+    const dir = touch.dir;
+    if (!dir) return;
+    const tick = (): void => {
+      if (this._touch !== touch) return;
+      if (!this._atEdge(touch, pad, dir)) {
+        touch.repeatTimer = window.setTimeout(tick, GESTURE_REPEAT_MS);
+        return;
+      }
+      this._gestureSend(GESTURE_KEYS[dir]);
+      this._gestureFlash(pad, dir);
+      touch.repeatTimer = window.setTimeout(tick, GESTURE_REPEAT_MS);
+    };
+    touch.repeatTimer = window.setTimeout(tick, GESTURE_REPEAT_DELAY_MS);
+  }
+
+  private _clearHold(touch: GestureTouch): void {
+    if (touch.holdTimer !== undefined) window.clearTimeout(touch.holdTimer);
+    touch.holdTimer = undefined;
+  }
+
+  private _endTouch(pad: HTMLElement): GestureTouch | undefined {
+    const touch = this._touch;
+    if (!touch) return undefined;
+    this._clearHold(touch);
+    if (touch.repeatTimer !== undefined) window.clearTimeout(touch.repeatTimer);
+    this._touch = undefined;
+    pad.classList.remove("touching", "holding");
+    return touch;
+  }
+
+  private _onPadUp(ev: PointerEvent): void {
+    if (!this._touch || ev.pointerId !== this._touch.id) return;
+    const pad = ev.currentTarget as HTMLElement;
+    const touch = this._endTouch(pad)!;
+    const travel = Math.hypot(ev.clientX - touch.startX, ev.clientY - touch.startY);
+    if (!touch.long && touch.steps === 0 && travel <= GESTURE_TAP_SLOP) {
+      this._gestureSend("DPAD_CENTER");
+      this._gestureFlash(pad, "ok");
+    }
+  }
+
+  private _onPadCancel(ev: PointerEvent): void {
+    if (this._touch && ev.pointerId === this._touch.id) this._endTouch(ev.currentTarget as HTMLElement);
+  }
+
+  private _moveDot(pad: HTMLElement, ev: PointerEvent): void {
+    const rect = pad.getBoundingClientRect();
+    pad.style.setProperty("--gp-x", `${Math.max(0, Math.min(rect.width, ev.clientX - rect.left))}px`);
+    pad.style.setProperty("--gp-y", `${Math.max(0, Math.min(rect.height, ev.clientY - rect.top))}px`);
+  }
+
+  private _onPadKey(ev: KeyboardEvent): void {
+    const pad = ev.currentTarget as HTMLElement;
+    const dir = ({ ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" } as Record<string, GestureDir>)[ev.key];
+    if (dir) {
+      ev.preventDefault();
+      this._gestureSend(GESTURE_KEYS[dir]);
+      this._gestureFlash(pad, dir);
+    } else if ((ev.key === "Enter" || ev.key === " ") && !ev.repeat) {
+      ev.preventDefault();
+      this._gestureSend("DPAD_CENTER");
+      this._gestureFlash(pad, "ok");
+    }
   }
 
   private _renderVolumeButtons(): TemplateResult {
@@ -420,7 +665,7 @@ export class GoogleTvRemoteCard extends LitElement {
       case "buttons":
         return html`<div class="row">${row.buttons.map((b) => this._renderButton(b))}</div>`;
       case "dpad":
-        return this._renderDpad(row.corners);
+        return this._renderDpad(row.style, row.corners);
       case "volume_slider":
         return this._renderVolumeSlider();
       case "volume_buttons":
@@ -766,6 +1011,136 @@ export class GoogleTvRemoteCard extends LitElement {
       font-size: 0.95em;
       letter-spacing: 0.04em;
       color: color-mix(in srgb, var(--gtv-ink) 75%, transparent);
+    }
+
+    /* Gesture style: a touch surface like the Google TV and Apple TV phone remotes. */
+    .gesturepad {
+      position: relative;
+      width: 216px;
+      height: 216px;
+      margin: 0 auto;
+      border-radius: 36px;
+      background: var(--gtv-surface);
+      box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 18%, transparent);
+      overflow: hidden;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      -webkit-tap-highlight-color: transparent;
+      cursor: grab;
+      outline: none;
+      transition: background-color 0.2s ease;
+    }
+    .gesturepad:focus-visible {
+      outline: 2px solid var(--gtv-accent);
+      outline-offset: 2px;
+    }
+    .gesturepad.touching {
+      cursor: grabbing;
+      background: var(--gtv-surface-raised);
+    }
+    .gesturepad.disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+    .gp-hint {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-size: 0.8em;
+      letter-spacing: 0.02em;
+      color: color-mix(in srgb, var(--gtv-ink) 40%, transparent);
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+    }
+    .gp-hint ha-icon {
+      --mdc-icon-size: 30px;
+    }
+    .touching .gp-hint {
+      opacity: 0;
+    }
+    .gp-edge {
+      position: absolute;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: color-mix(in srgb, var(--gtv-ink) 22%, transparent);
+      pointer-events: none;
+    }
+    .gp-edge-up,
+    .gp-edge-down {
+      left: 0;
+      right: 0;
+      height: 34px;
+    }
+    .gp-edge-up {
+      top: 0;
+    }
+    .gp-edge-down {
+      bottom: 0;
+    }
+    .gp-edge-left,
+    .gp-edge-right {
+      top: 0;
+      bottom: 0;
+      width: 34px;
+    }
+    .gp-edge-left {
+      left: 0;
+    }
+    .gp-edge-right {
+      right: 0;
+    }
+    .gp-edge.flash {
+      animation: gp-flash 0.35s ease-out;
+    }
+    @keyframes gp-flash {
+      0% {
+        color: var(--gtv-accent);
+        background: color-mix(in srgb, var(--gtv-accent) 22%, transparent);
+      }
+      100% {
+        color: color-mix(in srgb, var(--gtv-ink) 22%, transparent);
+        background: transparent;
+      }
+    }
+    .gp-dot {
+      position: absolute;
+      left: var(--gp-x, 50%);
+      top: var(--gp-y, 50%);
+      width: 56px;
+      height: 56px;
+      margin: -28px 0 0 -28px;
+      border-radius: 50%;
+      background: radial-gradient(circle, color-mix(in srgb, var(--gtv-accent) 45%, transparent), transparent 70%);
+      opacity: 0;
+      transform: scale(0.6);
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+    .touching .gp-dot {
+      opacity: 1;
+      transform: scale(1);
+    }
+    .holding .gp-dot {
+      transform: scale(1.6);
+    }
+    .gp-dot.flash {
+      animation: gp-tap 0.3s ease-out;
+    }
+    @keyframes gp-tap {
+      0% {
+        opacity: 1;
+        transform: scale(0.8);
+      }
+      100% {
+        transform: scale(1.8);
+      }
     }
 
     /* Volume as a segmented capsule. */

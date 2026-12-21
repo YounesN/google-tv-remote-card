@@ -1,6 +1,6 @@
 import { APP_LOGOS } from "./app-logos";
 import { APPS, BUTTONS, DEFAULT_APPS, MEDIA_BUTTONS, type KeyboardMode } from "./presets";
-import type { AppRef, ButtonRef, DeviceConfig, DpadCorner, RowConfig, GoogleTvRemoteCardConfig } from "./types";
+import type { AppRef, ButtonRef, DeviceConfig, DpadCorner, DpadStyle, RowConfig, GoogleTvRemoteCardConfig } from "./types";
 
 export interface ResolvedButton {
   key: string;
@@ -29,7 +29,7 @@ export interface ResolvedApp {
 
 export type ResolvedRow =
   | { type: "buttons"; buttons: ResolvedButton[] }
-  | { type: "dpad"; corners: Partial<Record<DpadCorner, ResolvedButton>> }
+  | { type: "dpad"; style: DpadStyle; corners: Partial<Record<DpadCorner, ResolvedButton>> }
   | { type: "volume_slider" }
   | { type: "volume_buttons" }
   | { type: "apps"; apps: ResolvedApp[]; center: boolean };
@@ -93,6 +93,7 @@ function flag(value: unknown, name: string): boolean {
 }
 
 export const DPAD_CORNERS: DpadCorner[] = ["top_left", "top_right", "bottom_left", "bottom_right"];
+export const DPAD_STYLES: DpadStyle[] = ["clickpad", "gesture"];
 
 /** Corner buttons when none are set: none. Users add the ones they want. */
 export const DEFAULT_DPAD_CORNERS: Partial<Record<DpadCorner, string>> = {};
@@ -102,11 +103,16 @@ function resolveDpad(value: unknown): ResolvedRow {
     value = DEFAULT_DPAD_CORNERS;
   }
   if (typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`dpad must be true or corner buttons (top_left, top_right, bottom_left, bottom_right), got ${JSON.stringify(value)}.`);
+    throw new Error(`dpad must be true, or a style and corner buttons (top_left, top_right, bottom_left, bottom_right), got ${JSON.stringify(value)}.`);
   }
-  const unknown = Object.keys(value as object).filter((k) => !DPAD_CORNERS.includes(k as DpadCorner));
+  const { style = "clickpad", ...rest } = value as Record<string, unknown>;
+  if (!DPAD_STYLES.includes(style as DpadStyle)) {
+    throw new Error(`dpad style must be ${DPAD_STYLES.map((s) => `"${s}"`).join(" or ")}, got ${JSON.stringify(style)}.`);
+  }
+  value = rest;
+  const unknown = Object.keys(rest).filter((k) => !DPAD_CORNERS.includes(k as DpadCorner));
   if (unknown.length) {
-    throw new Error(`Unknown dpad corner "${unknown[0]}". Valid corners: ${DPAD_CORNERS.join(", ")}.`);
+    throw new Error(`Unknown dpad option "${unknown[0]}". Valid options: style, ${DPAD_CORNERS.join(", ")}.`);
   }
   const corners: Partial<Record<DpadCorner, ResolvedButton>> = {};
   DPAD_CORNERS.forEach((corner, i) => {
@@ -115,7 +121,7 @@ function resolveDpad(value: unknown): ResolvedRow {
     const button = resolveButton(ref as ButtonRef, i);
     corners[corner] = { ...button, key: button.key.startsWith("custom-") ? `corner-${i}` : button.key };
   });
-  return { type: "dpad", corners };
+  return { type: "dpad", style: style as DpadStyle, corners };
 }
 
 export function resolveRow(row: RowConfig): ResolvedRow {
