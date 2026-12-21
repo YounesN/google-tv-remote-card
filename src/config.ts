@@ -13,6 +13,8 @@ export interface ResolvedButton {
   builtin?: string;
   /** Opens the keyboard panel in this mode instead of sending anything. */
   keyboard?: KeyboardMode;
+  /** Switches the D-pad between clickpad and gesture modes locally. */
+  dpadToggle?: boolean;
   /** Holding the button repeats the tap action. */
   repeat?: boolean;
   /** What holding the button does, when it doesn't repeat. */
@@ -44,7 +46,7 @@ export interface ResolvedApp {
 
 export type ResolvedRow =
   | { type: "buttons"; buttons: ResolvedButton[] }
-  | { type: "dpad"; style: DpadStyle; corners: Partial<Record<DpadCorner, ResolvedButton>> }
+  | { type: "dpad"; style: DpadStyle; toggle: boolean; corners: Partial<Record<DpadCorner, ResolvedButton>> }
   | { type: "volume_slider" }
   | { type: "volume_buttons" }
   | { type: "apps"; apps: ResolvedApp[]; center: boolean };
@@ -73,6 +75,7 @@ export function builtinButton(key: string): ResolvedButton {
     command: def.command,
     builtin: def.action ? key : undefined,
     keyboard: def.keyboard,
+    dpadToggle: def.dpadToggle,
     repeat: def.repeat,
     hold,
   };
@@ -149,14 +152,17 @@ function resolveDpad(value: unknown): ResolvedRow {
   if (typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`dpad must be true, or a style and corner buttons (top_left, top_right, bottom_left, bottom_right), got ${JSON.stringify(value)}.`);
   }
-  const { style = "clickpad", ...rest } = value as Record<string, unknown>;
+  const { style = "clickpad", toggle = false, ...rest } = value as Record<string, unknown>;
   if (!DPAD_STYLES.includes(style as DpadStyle)) {
     throw new Error(`dpad style must be ${DPAD_STYLES.map((s) => `"${s}"`).join(" or ")}, got ${JSON.stringify(style)}.`);
+  }
+  if (typeof toggle !== "boolean") {
+    throw new Error(`dpad toggle must be true or false, got ${JSON.stringify(toggle)}.`);
   }
   value = rest;
   const unknown = Object.keys(rest).filter((k) => !DPAD_CORNERS.includes(k as DpadCorner));
   if (unknown.length) {
-    throw new Error(`Unknown dpad option "${unknown[0]}". Valid options: style, ${DPAD_CORNERS.join(", ")}.`);
+    throw new Error(`Unknown dpad option "${unknown[0]}". Valid options: style, toggle, ${DPAD_CORNERS.join(", ")}.`);
   }
   const corners: Partial<Record<DpadCorner, ResolvedButton>> = {};
   DPAD_CORNERS.forEach((corner, i) => {
@@ -165,7 +171,7 @@ function resolveDpad(value: unknown): ResolvedRow {
     const button = resolveButton(ref as ButtonRef, i);
     corners[corner] = { ...button, key: button.key.startsWith("custom-") ? `corner-${i}` : button.key };
   });
-  return { type: "dpad", style: style as DpadStyle, corners };
+  return { type: "dpad", style: style as DpadStyle, toggle, corners };
 }
 
 export function resolveRow(row: RowConfig): ResolvedRow {
