@@ -1,13 +1,13 @@
 import { LitElement, css, html, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
-import { DEFAULT_DPAD_CORNERS, DEFAULT_ROWS, DPAD_CORNERS } from "./config";
+import { DEFAULT_DPAD_CORNERS, DEFAULT_ROWS, DPAD_CORNERS, DPAD_STYLES } from "./config";
 import { APPS, BUTTONS, DEFAULT_APPS } from "./presets";
-import type { DeviceConfig, DpadCorner, GoogleTvRemoteCardConfig, HomeAssistant, RowConfig } from "./types";
+import type { DeviceConfig, DpadCorner, DpadStyle, GoogleTvRemoteCardConfig, HomeAssistant, RowConfig } from "./types";
 
 /** A row as the visual editor sees it. */
 type EditorRow =
   | { type: "buttons"; buttons: string[] }
-  | ({ type: "dpad" } & Record<DpadCorner, string>)
+  | ({ type: "dpad"; style: DpadStyle } & Record<DpadCorner, string>)
   | { type: "volume_buttons" }
   | { type: "volume_slider" }
   | { type: "media" }
@@ -17,7 +17,7 @@ type EditorRow =
 
 const ROW_TYPES: Array<{ value: EditorRow["type"]; label: string }> = [
   { value: "buttons", label: "Buttons" },
-  { value: "dpad", label: "D-pad (clickpad)" },
+  { value: "dpad", label: "D-pad" },
   { value: "volume_buttons", label: "Volume buttons" },
   { value: "volume_slider", label: "Volume slider" },
   { value: "media", label: "Media controls" },
@@ -27,9 +27,9 @@ const ROW_TYPES: Array<{ value: EditorRow["type"]; label: string }> = [
 /** The editor's value for an empty corner. */
 const NO_BUTTON = "none";
 
-/** A D-pad row with each corner's button name, or "none". */
-function dpadRow(corners: Partial<Record<DpadCorner, string>>): EditorRow {
-  const row = { type: "dpad" } as { type: "dpad" } & Record<DpadCorner, string>;
+/** A D-pad row with its style and each corner's button name, or "none". */
+function dpadRow(corners: Partial<Record<DpadCorner, string>>, style: DpadStyle = "clickpad"): EditorRow {
+  const row = { type: "dpad", style } as { type: "dpad"; style: DpadStyle } & Record<DpadCorner, string>;
   for (const corner of DPAD_CORNERS) row[corner] = corners[corner] ?? NO_BUTTON;
   return row;
 }
@@ -64,14 +64,15 @@ export function toEditorRow(row: RowConfig): EditorRow {
       if (value === true || value == null) return dpadRow(DEFAULT_DPAD_CORNERS);
       if (typeof value === "object" && !Array.isArray(value)) {
         const corners: Partial<Record<DpadCorner, string>> = {};
-        const simple = Object.entries(value).every(([corner, ref]) => {
+        const { style = "clickpad", ...rest } = value as Record<string, unknown>;
+        const simple = DPAD_STYLES.includes(style as DpadStyle) && Object.entries(rest).every(([corner, ref]) => {
           if (!DPAD_CORNERS.includes(corner as DpadCorner)) return false;
           if (ref == null || ref === false) return true;
           if (typeof ref !== "string" || !(ref in BUTTONS || ref === NO_BUTTON)) return false;
           corners[corner as DpadCorner] = ref;
           return true;
         });
-        if (simple) return dpadRow(corners);
+        if (simple) return dpadRow(corners, style as DpadStyle);
       }
     }
     if ("volume" in row) return { type: row.volume === "slider" ? "volume_slider" : "volume_buttons" };
@@ -90,8 +91,9 @@ export function fromEditorRow(row: EditorRow): RowConfig {
     case "dpad": {
       const corners: Partial<Record<DpadCorner, string>> = {};
       for (const corner of DPAD_CORNERS) if (row[corner] !== NO_BUTTON) corners[corner] = row[corner];
-      const isDefault = JSON.stringify(corners) === JSON.stringify(DEFAULT_DPAD_CORNERS);
-      return isDefault ? "dpad" : { dpad: Object.keys(corners).length ? corners : {} };
+      const gesture = row.style === "gesture";
+      const isDefault = !gesture && JSON.stringify(corners) === JSON.stringify(DEFAULT_DPAD_CORNERS);
+      return isDefault ? "dpad" : { dpad: gesture ? { style: "gesture", ...corners } : corners };
     }
     case "volume_buttons":
       return { volume: "buttons" };
@@ -347,6 +349,18 @@ export class GoogleTvRemoteCardEditor extends LitElement {
       return [
         typeField,
         {
+          name: "style",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "clickpad", label: "Clickpad (buttons)" },
+                { value: "gesture", label: "Gesture (swipe and tap)" },
+              ],
+            },
+          },
+        },
+        {
           type: "grid",
           name: "",
           schema: DPAD_CORNERS.map((corner) => ({
@@ -396,6 +410,7 @@ export class GoogleTvRemoteCardEditor extends LitElement {
                   buttons: "Buttons (in order)",
                   apps: "Apps (in order)",
                   center: "Center the apps",
+                  style: "D-pad style",
                   top_left: "Upper-left corner",
                   top_right: "Upper-right corner",
                   bottom_left: "Lower-left corner",
@@ -412,7 +427,10 @@ export class GoogleTvRemoteCardEditor extends LitElement {
                 } else if (row.type === "dpad") {
                   this._updateRow(
                     index,
-                    dpadRow(Object.fromEntries(DPAD_CORNERS.map((c) => [c, v[c] ?? NO_BUTTON]))),
+                    dpadRow(
+                      Object.fromEntries(DPAD_CORNERS.map((c) => [c, v[c] ?? NO_BUTTON])),
+                      v.style === "gesture" ? "gesture" : "clickpad",
+                    ),
                   );
                 }
               }}

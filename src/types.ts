@@ -48,13 +48,21 @@ export type RowConfig =
   | { volume: "buttons" | "slider" }
   /** `center: false` lines the apps up from the left instead of centering them. */
   | { apps: AppRef[]; center?: boolean }
-  /** `dpad: true`, or the buttons to put in the clickpad's corners. */
-  | { dpad: true | null | DpadCorners };
+  /** `dpad: true`, or the pad's style and the buttons to put in its corners. */
+  | { dpad: true | null | DpadOptions };
 
 export type DpadCorner = "top_left" | "top_right" | "bottom_left" | "bottom_right";
 
 /** A button for each corner around the clickpad. `none` (or empty) leaves a corner empty. */
 export type DpadCorners = Partial<Record<DpadCorner, ButtonRef | false | null>>;
+
+/**
+ * `clickpad`: a round pad with four arrows and OK (the default).
+ * `gesture`: a touch surface. Swipe to move, tap for OK, hold for a long press of OK.
+ */
+export type DpadStyle = "clickpad" | "gesture";
+
+export type DpadOptions = DpadCorners & { style?: DpadStyle };
 
 /** One TV or streaming box the card can control. */
 export interface DeviceConfig {
