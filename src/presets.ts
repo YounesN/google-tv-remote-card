@@ -7,7 +7,12 @@ export interface ButtonDef {
   command?: string;
   /** Custom action, used instead of `command`. */
   action?: (ctx: ActionContext) => Promise<unknown>;
+  /** Opens a text box for typing on the TV instead of sending a key. */
+  keyboard?: KeyboardMode;
 }
+
+/** `live` sends each letter as it's typed; `send` sends the whole text at once. */
+export type KeyboardMode = "live" | "send";
 
 export interface ActionContext {
   hass: HomeAssistant;
@@ -46,6 +51,8 @@ export const BUTTONS: Record<string, ButtonDef> = {
   search: { icon: "mdi:magnify", name: "Search", command: "SEARCH" },
   assistant: { icon: "mdi:microphone", name: "Assistant", command: "ASSIST" },
   captions: { icon: "mdi:closed-caption", name: "Captions", command: "CAPTIONS" },
+  keyboard: { icon: "mdi:form-textbox", name: "Keyboard", keyboard: "send" },
+  keyboard_live: { icon: "mdi:keyboard-outline", name: "Live keyboard", keyboard: "live" },
 
   up: { icon: "mdi:chevron-up", name: "Up", command: "DPAD_UP" },
   down: { icon: "mdi:chevron-down", name: "Down", command: "DPAD_DOWN" },

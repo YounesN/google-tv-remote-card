@@ -1,5 +1,5 @@
 import { APP_LOGOS } from "./app-logos";
-import { APPS, BUTTONS, DEFAULT_APPS, MEDIA_BUTTONS } from "./presets";
+import { APPS, BUTTONS, DEFAULT_APPS, MEDIA_BUTTONS, type KeyboardMode } from "./presets";
 import type { AppRef, ButtonRef, DeviceConfig, DpadCorner, RowConfig, GoogleTvRemoteCardConfig } from "./types";
 
 export interface ResolvedButton {
@@ -11,6 +11,8 @@ export interface ResolvedButton {
   data?: Record<string, unknown>;
   /** Name of a built-in button whose custom action should run. */
   builtin?: string;
+  /** Opens the keyboard panel in this mode instead of sending anything. */
+  keyboard?: KeyboardMode;
 }
 
 export interface ResolvedApp {
@@ -46,7 +48,7 @@ function resolveButton(ref: ButtonRef, index: number): ResolvedButton {
     if (!def) {
       throw new Error(`Unknown button "${ref}". Valid buttons: ${Object.keys(BUTTONS).join(", ")}`);
     }
-    return { key: ref, icon: def.icon, name: def.name, command: def.command, builtin: def.action ? ref : undefined };
+    return { key: ref, icon: def.icon, name: def.name, command: def.command, builtin: def.action ? ref : undefined, keyboard: def.keyboard };
   }
   if (!ref || typeof ref !== "object" || (!ref.command && !ref.service)) {
     throw new Error("A custom button needs either `command` (an Android TV key) or `service`.");

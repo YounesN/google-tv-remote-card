@@ -234,6 +234,23 @@ rows:
 | `assistant` | Google Assistant | | `rewind` | Rewind |
 | `captions` | Subtitles | | `fast_forward` | Fast forward |
 | `up` `down` `left` `right` `ok` | Navigation | | `previous` / `next` | Previous / next track |
+| `keyboard` | Type text, then send it all at once | | `keyboard_live` | Type on the TV letter by letter |
+
+#### Typing on the TV
+
+The two keyboard buttons open a text box in a pop-up over the card. Use them in any search or text field on the TV: select the field with the remote first, then type.
+
+- `keyboard` sends what you typed as one piece of text when you press **Send** (or Enter on your keyboard). This is the quickest way to search for a title.
+- `keyboard_live` sends each letter as you type it, and deleting in the box deletes on the TV. Use it when the TV suggests results as you type.
+
+Both have a **Delete** key and an **Enter** key that submits the field on the TV. Close the pop-up with its close button, by tapping outside it, or with Escape.
+
+```yaml
+rows:
+  - [power, home, back, keyboard, keyboard_live]
+```
+
+Typing needs **Enable IME** turned on, which is the default. You'll find it under **Settings → Devices & services → Android TV Remote → Configure**.
 
 #### Custom buttons
 
@@ -310,6 +327,8 @@ The card follows your theme. To fine-tune it, set these CSS variables in your th
 **Buttons work but the power button can't turn the TV on.** Enable network standby on the TV (see [Let Home Assistant turn the TV on](#let-home-assistant-turn-the-tv-on)).
 
 **An app tile does nothing.** The TV can ignore a launch without telling Home Assistant, so no error appears. Test the link in **Developer tools → Actions** with `remote.turn_on` and an `activity`. Try the app's own link first (see [Custom apps](#custom-apps)), then its `https://` link. When one works, add it as a custom app with that `activity`. If Home Assistant itself can't send the command, the card shows a message at the bottom of the screen.
+
+**Typed text doesn't show up on the TV.** Select a text field on the TV first, so its on-screen keyboard is open. Check that **Enable IME** is on in the integration's options (see [Typing on the TV](#typing-on-the-tv)). Some apps use their own on-screen keyboard and ignore typed text; the TV's search usually works.
 
 **The TV became unavailable after a router change.** Its IP address probably changed. Give it a fixed address in your router. If it still doesn't reconnect, delete the integration entry and pair again.
 
