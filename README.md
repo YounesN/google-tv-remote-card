@@ -255,6 +255,16 @@ rows:
 | `up` `down` `left` `right` `ok` | Navigation | | `previous` / `next` | Previous / next track |
 | `keyboard` | Type text, then send it all at once | | `keyboard_live` | Type on the TV letter by letter |
 
+#### Holding buttons
+
+Buttons work like a real remote when you hold them:
+
+- **Arrows, volume, channel, rewind and fast forward repeat** while held. The next repeat waits until the TV got the last one, so letting go stops right away.
+- **Other keys send a long press** (the key held down for a second), the same as holding the button on the physical remote. For example, holding `ok` opens the options for the item you're on.
+- **Holding `power` opens the TV's power menu** (restart, sleep, turn off). A tap still turns the TV on or off.
+
+The keyboard buttons don't do anything extra when held.
+
 #### Typing on the TV
 
 The two keyboard buttons open a text box in a pop-up over the card. Use them in any search or text field on the TV: select the field with the remote first, then type.
@@ -288,6 +298,25 @@ rows:
         data: {}
       - channel_up
 ```
+
+Holding a custom button with a `command` sends a long press of that key. You can change what holding it does:
+
+```yaml
+rows:
+  - buttons:
+      - icon: mdi:numeric-1
+        command: "1"
+        repeat: true                 # repeat while held, instead of a long press
+      - icon: mdi:television-guide
+        command: GUIDE
+        hold_command: MENU           # send a different key when held
+      - icon: mdi:movie-open
+        service: script.movie_mode
+        hold_service: script.lights_off   # call a service when held
+        hold_data: {}
+```
+
+`repeat` also works with `service`. A custom button with only a `service` does nothing extra when held, unless you give it `hold_command` or `hold_service`.
 
 `command` is sent with `remote.send_command`, so any key the [Android TV Remote integration](https://www.home-assistant.io/integrations/androidtv_remote/#remote) supports works (for example `PROG_RED`, `DVR`, `KEYCODE_TV`). Icons come from [Material Design Icons](https://pictogrammers.com/library/mdi/).
 

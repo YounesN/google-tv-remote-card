@@ -26,6 +26,13 @@ export interface CustomButtonConfig {
   /** Any Home Assistant service, e.g. "script.movie_mode". Used instead of `command`. */
   service?: string;
   data?: Record<string, unknown>;
+  /** Repeat the button while it's held, instead of a long press. */
+  repeat?: boolean;
+  /** Android TV key sent when the button is held, instead of a long press of `command`. */
+  hold_command?: string;
+  /** Home Assistant service called when the button is held. */
+  hold_service?: string;
+  hold_data?: Record<string, unknown>;
 }
 
 /** An app the user defines inline instead of using a built-in name. */

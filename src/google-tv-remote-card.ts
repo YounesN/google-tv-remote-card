@@ -1,11 +1,11 @@
 import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
-import { DPAD_CORNERS, resolveDevices, resolveRows, type ResolvedApp, type ResolvedButton, type ResolvedRow } from "./config";
+import { DPAD_CORNERS, builtinButton, resolveDevices, resolveRows, type ResolvedApp, type ResolvedButton, type ResolvedRow } from "./config";
 import { BUTTONS, type KeyboardMode } from "./presets";
 import "./editor";
 import type { DeviceConfig, DpadCorner, DpadStyle, HomeAssistant, GoogleTvRemoteCardConfig } from "./types";
 
-export const CARD_VERSION = "0.7.0";
+export const CARD_VERSION = "0.8.0";
 
 console.info(
   `%c GOOGLE-TV-REMOTE-CARD %c v${CARD_VERSION} `,
@@ -15,6 +15,18 @@ console.info(
 
 type GestureDir = "up" | "down" | "left" | "right";
 type GestureCommand = "DPAD_UP" | "DPAD_DOWN" | "DPAD_LEFT" | "DPAD_RIGHT" | "DPAD_CENTER";
+
+interface HeldButton {
+  button: ResolvedButton;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  /** The hold already did something (long press or repeat), so letting go sends nothing. */
+  fired: boolean;
+  /** Repeats sent but not finished yet. */
+  pending: number;
+  timer?: number;
+}
 
 interface GestureTouch {
   id: number;
@@ -48,14 +60,21 @@ const GESTURE_NAMES: Record<GestureCommand, string> = {
 /** Pixels of swipe for one step. */
 const GESTURE_STEP = 40;
 /** A touch that moves less than this and lifts counts as a tap. */
-const GESTURE_TAP_SLOP = 10;
-const GESTURE_LONG_PRESS_MS = 550;
-/** How long the TV sees OK held down for a long press. */
-const GESTURE_HOLD_SECS = 1;
-/** Holding still this long after a swipe starts repeating it. */
-const GESTURE_REPEAT_DELAY_MS = 450;
-const GESTURE_REPEAT_MS = 180;
+const TAP_SLOP = 10;
+/** Holding this long counts as a long press. */
+const LONG_PRESS_MS = 550;
+/** How long the TV sees a key held down for a long press. */
+const HOLD_SECS = 1;
+/** Holding this long starts repeating (a swipe on the gesture pad, or a repeat button). */
+const REPEAT_DELAY_MS = 450;
+const REPEAT_MS = 180;
+/** Gesture commands allowed in flight before fast swipes are dropped. */
 const GESTURE_MAX_PENDING = 4;
+/**
+ * Repeats allowed in flight while a button is held. Repeats wait for the TV,
+ * so letting go stops right away instead of draining a backlog.
+ */
+const REPEAT_MAX_PENDING = 1;
 /** The outer share of the pad that counts as its edge for repeating. */
 const GESTURE_EDGE = 0.22;
 
@@ -78,6 +97,13 @@ export class GoogleTvRemoteCard extends LitElement {
   private _touch?: GestureTouch;
   /** Gesture commands sent but not finished yet. Fast swipes beyond a few are dropped so the TV doesn't lag behind. */
   private _gesturePending = 0;
+  /** The button being held down, while it is. */
+  private _held?: HeldButton;
+
+  public disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this._releaseButton();
+  }
 
   public setConfig(config: GoogleTvRemoteCardConfig): void {
     if (!config) throw new Error("Invalid configuration");
@@ -89,6 +115,7 @@ export class GoogleTvRemoteCard extends LitElement {
     this._selected = saved !== undefined && saved < this._devices.length ? saved : 0;
     this._pendingVolume = undefined;
     this._keyboard = undefined;
+    this._releaseButton();
   }
 
   /** The device currently shown. */
@@ -116,6 +143,7 @@ export class GoogleTvRemoteCard extends LitElement {
     this._selected = index;
     this._pendingVolume = undefined;
     this._keyboard = undefined;
+    this._releaseButton();
     try {
       window.localStorage.setItem(this._storageKey, String(index));
     } catch {
@@ -172,8 +200,8 @@ export class GoogleTvRemoteCard extends LitElement {
     }
   }
 
-  private _haptic(): void {
-    this.dispatchEvent(new CustomEvent("haptic", { detail: "light", bubbles: true, composed: true }));
+  private _haptic(type: "light" | "medium" = "light"): void {
+    this.dispatchEvent(new CustomEvent("haptic", { detail: type, bubbles: true, composed: true }));
   }
 
   /** Shows a Home Assistant toast at the bottom of the screen. */
@@ -181,27 +209,29 @@ export class GoogleTvRemoteCard extends LitElement {
     this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }));
   }
 
-  /** Runs a service call and shows a toast if it fails, instead of failing silently. */
-  private async _call(what: string, run: () => Promise<unknown>): Promise<void> {
+  /** Runs a service call and shows a toast if it fails, instead of failing silently. Resolves to whether it worked. */
+  private async _call(what: string, run: () => Promise<unknown>): Promise<boolean> {
     try {
       await run();
+      return true;
     } catch (err: any) {
       const reason = err?.message ?? err?.error?.message ?? String(err);
       this._toast(`${what} failed: ${reason}`);
       console.warn(`google-tv-remote-card: ${what} failed`, err);
+      return false;
     }
   }
 
-  private async _press(button: ResolvedButton): Promise<void> {
-    if (!this.hass || !this._config) return;
-    this._haptic();
+  private async _press(button: ResolvedButton, haptic = true): Promise<boolean> {
+    if (!this.hass || !this._config) return false;
+    if (haptic) this._haptic();
     if (button.keyboard) {
       this._openKeyboard(button.keyboard);
-      return;
+      return true;
     }
     const hass = this.hass;
     const remote = this._remoteEntity;
-    await this._call(button.name, async () => {
+    return this._call(button.name, async () => {
       if (button.builtin) {
         await BUTTONS[button.builtin].action?.({ hass, mediaPlayer: this._device.entity, remote });
       } else if (button.service) {
@@ -211,6 +241,98 @@ export class GoogleTvRemoteCard extends LitElement {
         await hass.callService("remote", "send_command", { entity_id: remote, command: button.command });
       }
     });
+  }
+
+  /** Runs a button's long press. */
+  private async _longPress(button: ResolvedButton): Promise<void> {
+    const hold = button.hold;
+    const hass = this.hass;
+    if (!hold || !hass) return;
+    const remote = this._remoteEntity;
+    this._haptic("medium");
+    await this._call(button.name, async () => {
+      if (hold.type === "service") {
+        const [domain, service] = hold.service.split(".");
+        await hass.callService(domain, service, hold.data ?? {});
+      } else if (remote) {
+        const data: Record<string, unknown> = { entity_id: remote, command: hold.command };
+        if (hold.type === "press") data.hold_secs = HOLD_SECS;
+        await hass.callService("remote", "send_command", data);
+      }
+    });
+  }
+
+  /** Whether holding the button does something, so a tap has to wait for the finger to lift. */
+  private static _holds(button: ResolvedButton): boolean {
+    return !!button.repeat || !!button.hold;
+  }
+
+  private _onButtonDown(ev: PointerEvent, button: ResolvedButton): void {
+    if (!GoogleTvRemoteCard._holds(button) || !ev.isPrimary || ev.button !== 0) return;
+    this._releaseButton();
+    const btn = ev.currentTarget as HTMLElement;
+    try {
+      btn.setPointerCapture(ev.pointerId);
+    } catch {
+      // Not supported everywhere; pointerleave isn't needed for the hold to work.
+    }
+    const held: HeldButton = { button, pointerId: ev.pointerId, startX: ev.clientX, startY: ev.clientY, fired: false, pending: 0 };
+    this._held = held;
+    if (button.repeat) {
+      held.timer = window.setTimeout(() => this._repeat(held), REPEAT_DELAY_MS);
+    } else {
+      held.timer = window.setTimeout(() => {
+        if (this._held !== held) return;
+        held.fired = true;
+        void this._longPress(button);
+      }, LONG_PRESS_MS);
+    }
+  }
+
+  /**
+   * Sends one repeat and schedules the next. A repeat waits while earlier ones
+   * are still on their way, so the TV never falls behind the finger.
+   */
+  private _repeat(held: HeldButton): void {
+    if (this._held !== held) return;
+    held.timer = window.setTimeout(() => this._repeat(held), REPEAT_MS);
+    if (held.pending >= REPEAT_MAX_PENDING) return;
+    const first = !held.fired;
+    held.fired = true;
+    held.pending++;
+    void this._press(held.button, first).then((ok) => {
+      held.pending--;
+      // One failure is enough: stop instead of showing a toast for every repeat.
+      if (!ok && this._held === held) this._releaseButton();
+    });
+  }
+
+  private _onButtonMove(ev: PointerEvent): void {
+    const held = this._held;
+    if (!held || ev.pointerId !== held.pointerId || held.fired) return;
+    // The finger slid away: treat it as cancelled, like a scroll.
+    if (Math.hypot(ev.clientX - held.startX, ev.clientY - held.startY) > TAP_SLOP) this._releaseButton();
+  }
+
+  private _onButtonUp(ev: PointerEvent): void {
+    const held = this._held;
+    if (!held || ev.pointerId !== held.pointerId) return;
+    this._releaseButton();
+    if (!held.fired) void this._press(held.button);
+  }
+
+  private _onButtonClick(ev: MouseEvent, button: ResolvedButton): void {
+    // Pointer taps on hold buttons are sent on pointerup. A click with no
+    // pointer behind it (Enter or Space on the keyboard) still presses.
+    if (GoogleTvRemoteCard._holds(button) && ev.detail !== 0) return;
+    void this._press(button);
+  }
+
+  private _releaseButton(): void {
+    const held = this._held;
+    if (!held) return;
+    window.clearTimeout(held.timer);
+    this._held = undefined;
   }
 
   private _openKeyboard(mode: KeyboardMode): void {
@@ -228,9 +350,9 @@ export class GoogleTvRemoteCard extends LitElement {
     if (!hass || !remote || !commands.length) return this._sendQueue;
     // The default 0.4 s pause after each command would make typing lag behind.
     const data = { entity_id: remote, command: commands, delay_secs: 0.05 };
-    this._sendQueue = this._sendQueue.then(() =>
-      this._call(what, () => hass.callService("remote", "send_command", data)),
-    );
+    this._sendQueue = this._sendQueue.then(async () => {
+      await this._call(what, () => hass.callService("remote", "send_command", data));
+    });
     return this._sendQueue;
   }
 
@@ -368,7 +490,13 @@ export class GoogleTvRemoteCard extends LitElement {
         aria-label=${button.name}
         ?disabled=${disabled}
         aria-haspopup=${button.keyboard ? "dialog" : nothing}
-        @click=${() => this._press(button)}
+        @pointerdown=${(ev: PointerEvent) => this._onButtonDown(ev, button)}
+        @pointermove=${(ev: PointerEvent) => this._onButtonMove(ev)}
+        @pointerup=${(ev: PointerEvent) => this._onButtonUp(ev)}
+        @pointercancel=${() => this._releaseButton()}
+        @lostpointercapture=${() => this._releaseButton()}
+        @contextmenu=${(ev: Event) => GoogleTvRemoteCard._holds(button) && ev.preventDefault()}
+        @click=${(ev: MouseEvent) => this._onButtonClick(ev, button)}
       >
         ${button.key === "ok" ? html`<span class="label">OK</span>` : html`<ha-icon .icon=${button.icon}></ha-icon>`}
       </button>
@@ -376,7 +504,7 @@ export class GoogleTvRemoteCard extends LitElement {
   }
 
   private _renderDpad(style: DpadStyle, corners: Partial<Record<DpadCorner, ResolvedButton>>): TemplateResult {
-    const b = (key: string): ResolvedButton => ({ key, ...BUTTONS[key] });
+    const b = builtinButton;
     return html`
       <div class="dpad">
         ${DPAD_CORNERS.map((corner) => {
@@ -431,9 +559,11 @@ export class GoogleTvRemoteCard extends LitElement {
     this._haptic();
     this._gesturePending++;
     const data: Record<string, unknown> = { entity_id: remote, command, delay_secs: 0 };
-    if (hold) data.hold_secs = GESTURE_HOLD_SECS;
+    if (hold) data.hold_secs = HOLD_SECS;
     this._sendQueue = this._sendQueue
-      .then(() => this._call(GESTURE_NAMES[command], () => hass.callService("remote", "send_command", data)))
+      .then(async () => {
+        await this._call(GESTURE_NAMES[command], () => hass.callService("remote", "send_command", data));
+      })
       .finally(() => this._gesturePending--);
   }
 
@@ -471,7 +601,7 @@ export class GoogleTvRemoteCard extends LitElement {
       pad.classList.add("holding");
       this._gestureSend("DPAD_CENTER", true);
       this._gestureFlash(pad, "ok");
-    }, GESTURE_LONG_PRESS_MS);
+    }, LONG_PRESS_MS);
     this._touch = touch;
     pad.classList.add("touching");
     this._moveDot(pad, ev);
@@ -484,7 +614,7 @@ export class GoogleTvRemoteCard extends LitElement {
     this._moveDot(pad, ev);
     if (touch.long) return;
     const travel = Math.hypot(ev.clientX - touch.startX, ev.clientY - touch.startY);
-    if (travel > GESTURE_TAP_SLOP) this._clearHold(touch);
+    if (travel > TAP_SLOP) this._clearHold(touch);
     const dx = ev.clientX - touch.anchorX;
     const dy = ev.clientY - touch.anchorY;
     const horizontal = Math.abs(dx) >= Math.abs(dy);
@@ -527,14 +657,14 @@ export class GoogleTvRemoteCard extends LitElement {
     const tick = (): void => {
       if (this._touch !== touch) return;
       if (!this._atEdge(touch, pad, dir)) {
-        touch.repeatTimer = window.setTimeout(tick, GESTURE_REPEAT_MS);
+        touch.repeatTimer = window.setTimeout(tick, REPEAT_MS);
         return;
       }
       this._gestureSend(GESTURE_KEYS[dir]);
       this._gestureFlash(pad, dir);
-      touch.repeatTimer = window.setTimeout(tick, GESTURE_REPEAT_MS);
+      touch.repeatTimer = window.setTimeout(tick, REPEAT_MS);
     };
-    touch.repeatTimer = window.setTimeout(tick, GESTURE_REPEAT_DELAY_MS);
+    touch.repeatTimer = window.setTimeout(tick, REPEAT_DELAY_MS);
   }
 
   private _clearHold(touch: GestureTouch): void {
@@ -557,7 +687,7 @@ export class GoogleTvRemoteCard extends LitElement {
     const pad = ev.currentTarget as HTMLElement;
     const touch = this._endTouch(pad)!;
     const travel = Math.hypot(ev.clientX - touch.startX, ev.clientY - touch.startY);
-    if (!touch.long && touch.steps === 0 && travel <= GESTURE_TAP_SLOP) {
+    if (!touch.long && touch.steps === 0 && travel <= TAP_SLOP) {
       this._gestureSend("DPAD_CENTER");
       this._gestureFlash(pad, "ok");
     }
@@ -588,7 +718,7 @@ export class GoogleTvRemoteCard extends LitElement {
   }
 
   private _renderVolumeButtons(): TemplateResult {
-    const b = (key: string): ResolvedButton => ({ key, ...BUTTONS[key] });
+    const b = builtinButton;
     return html`
       <div class="row">
         <div class="capsule">
@@ -885,6 +1015,11 @@ export class GoogleTvRemoteCard extends LitElement {
       justify-content: center;
       cursor: pointer;
       -webkit-tap-highlight-color: transparent;
+      /* Holding a button shouldn't select text or open the iOS callout. */
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      touch-action: manipulation;
       backdrop-filter: blur(20px) saturate(180%);
       -webkit-backdrop-filter: blur(20px) saturate(180%);
       transition: transform 0.25s var(--gtv-ease), background-color 0.2s ease, filter 0.2s ease;
