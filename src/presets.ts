@@ -9,6 +9,8 @@ export interface ButtonDef {
   action?: (ctx: ActionContext) => Promise<unknown>;
   /** Opens a text box for typing on the TV instead of sending a key. */
   keyboard?: KeyboardMode;
+  /** Switches the D-pad between clickpad and gesture modes locally. */
+  dpadToggle?: boolean;
   /** Holding the button repeats it, like a real remote's arrow and volume keys. */
   repeat?: boolean;
   /** Key sent as a long press when the button is held, for buttons that run an `action`. */
@@ -59,6 +61,7 @@ export const BUTTONS: Record<string, ButtonDef> = {
   captions: { icon: "mdi:closed-caption", name: "Captions", command: "CAPTIONS" },
   keyboard: { icon: "mdi:form-textbox", name: "Keyboard", keyboard: "send" },
   keyboard_live: { icon: "mdi:keyboard-outline", name: "Live keyboard", keyboard: "live" },
+  dpad_toggle: { icon: "mdi:gesture-swipe", name: "D-pad style", dpadToggle: true },
 
   up: { icon: "mdi:chevron-up", name: "Up", command: "DPAD_UP", repeat: true },
   down: { icon: "mdi:chevron-down", name: "Down", command: "DPAD_DOWN", repeat: true },

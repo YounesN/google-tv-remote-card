@@ -88,6 +88,8 @@ export class GoogleTvRemoteCard extends LitElement {
   @state() private _pendingVolume?: number;
   /** The keyboard pop-up that's open, if any. */
   @state() private _keyboard?: KeyboardMode;
+  /** User-selected D-pad style override (persisted in localStorage). */
+  @state() private _dpadStyleOverride?: DpadStyle;
   /** What the live keyboard's text box held after the last change. */
   private _liveText = "";
   /** Keeps live key presses in the order they were typed. */
@@ -113,6 +115,7 @@ export class GoogleTvRemoteCard extends LitElement {
     this._config = { ...config };
     const saved = this._loadSelection();
     this._selected = saved !== undefined && saved < this._devices.length ? saved : 0;
+    this._dpadStyleOverride = this._loadDpadStyle();
     this._pendingVolume = undefined;
     this._keyboard = undefined;
     this._releaseButton();
@@ -125,6 +128,45 @@ export class GoogleTvRemoteCard extends LitElement {
 
   private get _storageKey(): string {
     return `google-tv-remote-card:${this._devices.map((d) => d.entity).join(",")}`;
+  }
+
+  private get _dpadStorageKey(): string {
+    return `${this._storageKey}:dpad-style`;
+  }
+
+  private _loadDpadStyle(): DpadStyle | undefined {
+    try {
+      const value = window.localStorage.getItem(this._dpadStorageKey);
+      return value === "clickpad" || value === "gesture" ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private get _configuredDpadStyle(): DpadStyle {
+    const row = this._rows.find((r): r is Extract<ResolvedRow, { type: "dpad" }> => r.type === "dpad");
+    return row?.style ?? "clickpad";
+  }
+
+  private _effectiveDpadStyle(configured: DpadStyle): DpadStyle {
+    return this._dpadStyleOverride ?? configured;
+  }
+
+  private _toggleDpadStyle(configured = this._configuredDpadStyle): void {
+    const next: DpadStyle = this._effectiveDpadStyle(configured) === "gesture" ? "clickpad" : "gesture";
+    this._haptic();
+    if (this._touch) {
+      this._clearHold(this._touch);
+      if (this._touch.repeatTimer !== undefined) window.clearTimeout(this._touch.repeatTimer);
+      this._touch = undefined;
+    }
+    this._releaseButton();
+    this._dpadStyleOverride = next;
+    try {
+      window.localStorage.setItem(this._dpadStorageKey, next);
+    } catch {
+      // Storage can be unavailable (private mode); the choice just isn't remembered.
+    }
   }
 
   private _loadSelection(): number | undefined {
@@ -227,6 +269,10 @@ export class GoogleTvRemoteCard extends LitElement {
     if (haptic) this._haptic();
     if (button.keyboard) {
       this._openKeyboard(button.keyboard);
+      return true;
+    }
+    if (button.dpadToggle) {
+      this._toggleDpadStyle();
       return true;
     }
     const hass = this.hass;
@@ -483,13 +529,18 @@ export class GoogleTvRemoteCard extends LitElement {
   private _renderButton(button: ResolvedButton, extraClass = ""): TemplateResult {
     const needsRemote = !!button.command && !button.service && !button.builtin;
     const disabled = (needsRemote || !!button.keyboard) && !this._remoteEntity;
+    const isToggle = !!button.dpadToggle;
+    const activeStyle = isToggle ? this._effectiveDpadStyle(this._configuredDpadStyle) : undefined;
+    const label = isToggle ? (activeStyle === "gesture" ? "Switch to clickpad" : "Switch to gesture pad") : button.name;
+    const icon = isToggle ? (activeStyle === "gesture" ? "mdi:gamepad-circle-outline" : "mdi:gesture-swipe") : button.icon;
     return html`
       <button
         class="btn ${extraClass} btn-${button.key}"
-        title=${button.name}
-        aria-label=${button.name}
+        title=${label}
+        aria-label=${label}
         ?disabled=${disabled}
         aria-haspopup=${button.keyboard ? "dialog" : nothing}
+        aria-pressed=${isToggle ? String(activeStyle === "gesture") : nothing}
         @pointerdown=${(ev: PointerEvent) => this._onButtonDown(ev, button)}
         @pointermove=${(ev: PointerEvent) => this._onButtonMove(ev)}
         @pointerup=${(ev: PointerEvent) => this._onButtonUp(ev)}
@@ -498,17 +549,29 @@ export class GoogleTvRemoteCard extends LitElement {
         @contextmenu=${(ev: Event) => GoogleTvRemoteCard._holds(button) && ev.preventDefault()}
         @click=${(ev: MouseEvent) => this._onButtonClick(ev, button)}
       >
-        ${button.key === "ok" ? html`<span class="label">OK</span>` : html`<ha-icon .icon=${button.icon}></ha-icon>`}
+        ${button.key === "ok" ? html`<span class="label">OK</span>` : html`<ha-icon .icon=${icon}></ha-icon>`}
       </button>
     `;
   }
 
-  private _renderDpad(style: DpadStyle, corners: Partial<Record<DpadCorner, ResolvedButton>>): TemplateResult {
+  private _renderDpad(
+    configuredStyle: DpadStyle,
+    toggle: boolean,
+    corners: Partial<Record<DpadCorner, ResolvedButton>>,
+  ): TemplateResult {
     const b = builtinButton;
+    const style = this._effectiveDpadStyle(configuredStyle);
+    const resolvedCorners = { ...corners };
+    if (toggle) {
+      const freeCorner = (["bottom_right", "bottom_left", "top_right", "top_left"] as DpadCorner[]).find(
+        (c) => !resolvedCorners[c],
+      );
+      if (freeCorner) resolvedCorners[freeCorner] = b("dpad_toggle");
+    }
     return html`
       <div class="dpad">
         ${DPAD_CORNERS.map((corner) => {
-          const button = corners[corner];
+          const button = resolvedCorners[corner];
           return button ? this._renderButton(button, `corner corner-${corner.replace("_", "-")}`) : nothing;
         })}
         ${style === "gesture"
@@ -795,7 +858,7 @@ export class GoogleTvRemoteCard extends LitElement {
       case "buttons":
         return html`<div class="row">${row.buttons.map((b) => this._renderButton(b))}</div>`;
       case "dpad":
-        return this._renderDpad(row.style, row.corners);
+        return this._renderDpad(row.style, row.toggle, row.corners);
       case "volume_slider":
         return this._renderVolumeSlider();
       case "volume_buttons":
