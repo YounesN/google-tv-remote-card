@@ -1,11 +1,11 @@
 import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 import { DPAD_CORNERS, resolveDevices, resolveRows, type ResolvedApp, type ResolvedButton, type ResolvedRow } from "./config";
-import { BUTTONS } from "./presets";
+import { BUTTONS, type KeyboardMode } from "./presets";
 import "./editor";
 import type { DeviceConfig, DpadCorner, HomeAssistant, GoogleTvRemoteCardConfig } from "./types";
 
-export const CARD_VERSION = "0.5.0";
+export const CARD_VERSION = "0.6.0";
 
 console.info(
   `%c GOOGLE-TV-REMOTE-CARD %c v${CARD_VERSION} `,
@@ -21,6 +21,15 @@ export class GoogleTvRemoteCard extends LitElement {
   @state() private _selected = 0;
   /** Volume the user is dragging to, shown until the TV reports back. */
   @state() private _pendingVolume?: number;
+  /** The open keyboard panel and the row it shows under. */
+  @state() private _keyboard?: { mode: KeyboardMode; row: number };
+  /** Index of the row being rendered, so a keyboard button knows where to open its panel. */
+  private _renderingRow = 0;
+  /** What the live keyboard's text box held after the last change. */
+  private _liveText = "";
+  /** Keeps live key presses in the order they were typed. */
+  private _sendQueue: Promise<void> = Promise.resolve();
+  private _focusKeyboard = false;
 
   public setConfig(config: GoogleTvRemoteCardConfig): void {
     if (!config) throw new Error("Invalid configuration");
@@ -31,6 +40,7 @@ export class GoogleTvRemoteCard extends LitElement {
     const saved = this._loadSelection();
     this._selected = saved !== undefined && saved < this._devices.length ? saved : 0;
     this._pendingVolume = undefined;
+    this._keyboard = undefined;
   }
 
   /** The device currently shown. */
@@ -57,6 +67,7 @@ export class GoogleTvRemoteCard extends LitElement {
     this._haptic();
     this._selected = index;
     this._pendingVolume = undefined;
+    this._keyboard = undefined;
     try {
       window.localStorage.setItem(this._storageKey, String(index));
     } catch {
@@ -102,6 +113,10 @@ export class GoogleTvRemoteCard extends LitElement {
   }
 
   protected updated(changed: PropertyValues): void {
+    if (this._focusKeyboard) {
+      this._focusKeyboard = false;
+      this.renderRoot.querySelector<HTMLInputElement>(".keyboard input")?.focus();
+    }
     // Drop the optimistic slider value once HA reports the new volume.
     if (changed.has("hass") && this._pendingVolume !== undefined && this._config && this.hass) {
       const level = this.hass.states[this._device.entity]?.attributes.volume_level;
@@ -129,9 +144,13 @@ export class GoogleTvRemoteCard extends LitElement {
     }
   }
 
-  private async _press(button: ResolvedButton): Promise<void> {
+  private async _press(button: ResolvedButton, row: number): Promise<void> {
     if (!this.hass || !this._config) return;
     this._haptic();
+    if (button.keyboard) {
+      this._toggleKeyboard(button.keyboard, row);
+      return;
+    }
     const hass = this.hass;
     const remote = this._remoteEntity;
     await this._call(button.name, async () => {
@@ -144,6 +163,120 @@ export class GoogleTvRemoteCard extends LitElement {
         await hass.callService("remote", "send_command", { entity_id: remote, command: button.command });
       }
     });
+  }
+
+  private _toggleKeyboard(mode: KeyboardMode, row: number): void {
+    const open = this._keyboard;
+    if (open && open.mode === mode && open.row === row) {
+      this._keyboard = undefined;
+      return;
+    }
+    this._keyboard = { mode, row };
+    this._liveText = "";
+    const input = this.renderRoot.querySelector<HTMLInputElement>(".keyboard input");
+    if (input) input.value = "";
+    this._focusKeyboard = true;
+  }
+
+  /** Sends commands to the remote one after another, so fast typing stays in order. */
+  private _sendCommands(commands: string[], what = "Typing"): Promise<void> {
+    const remote = this._remoteEntity;
+    const hass = this.hass;
+    if (!hass || !remote || !commands.length) return this._sendQueue;
+    // The default 0.4 s pause after each command would make typing lag behind.
+    const data = { entity_id: remote, command: commands, delay_secs: 0.05 };
+    this._sendQueue = this._sendQueue.then(() =>
+      this._call(what, () => hass.callService("remote", "send_command", data)),
+    );
+    return this._sendQueue;
+  }
+
+  /** Live mode: compares the text box with its last value and sends only what changed. */
+  private _onLiveInput(ev: Event): void {
+    const value = (ev.target as HTMLInputElement).value;
+    const old = this._liveText;
+    let common = 0;
+    while (common < old.length && common < value.length && old[common] === value[common]) common++;
+    const commands: string[] = [];
+    for (let i = common; i < old.length; i++) commands.push("DEL");
+    const added = value.slice(common);
+    if (added) commands.push(`text:${added}`);
+    this._liveText = value;
+    this._sendCommands(commands);
+  }
+
+  private _onLiveKeydown(ev: KeyboardEvent): void {
+    const input = ev.target as HTMLInputElement;
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      this._sendKey("ENTER");
+      input.value = "";
+      this._liveText = "";
+    } else if (ev.key === "Backspace" && !input.value) {
+      // Nothing left here to delete, but the TV's field may still have text.
+      this._sendKey("DEL");
+    }
+  }
+
+  private _onSendKeydown(ev: KeyboardEvent): void {
+    if (ev.key === "Enter" && !ev.isComposing) {
+      ev.preventDefault();
+      this._sendText();
+    }
+  }
+
+  /** Send mode: sends everything in the text box as one piece of text. */
+  private _sendText(): void {
+    const input = this.renderRoot.querySelector<HTMLInputElement>(".keyboard input");
+    if (!input?.value) return;
+    this._haptic();
+    this._sendCommands([`text:${input.value}`], "Sending text");
+    input.value = "";
+    input.focus();
+  }
+
+  private _sendKey(key: "DEL" | "ENTER"): void {
+    this._haptic();
+    this._sendCommands([key], key === "DEL" ? "Delete" : "Enter");
+  }
+
+  private _renderKeyboard(mode: KeyboardMode): TemplateResult {
+    const live = mode === "live";
+    const disabled = !this._remoteEntity;
+    return html`
+      <div class="keyboard">
+        <div class="keyboard-field">
+          <input
+            type="text"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            enterkeyhint=${live ? "enter" : "send"}
+            aria-label=${live ? "Type on the TV" : "Text to send to the TV"}
+            placeholder=${live ? "Each letter goes to the TV" : "Type, then send"}
+            ?disabled=${disabled}
+            @input=${live ? this._onLiveInput : nothing}
+            @keydown=${live ? this._onLiveKeydown : this._onSendKeydown}
+          />
+          ${live
+            ? nothing
+            : html`<button class="key key-send" title="Send" aria-label="Send" ?disabled=${disabled} @click=${this._sendText}>
+                <ha-icon .icon=${"mdi:send"}></ha-icon>
+              </button>`}
+        </div>
+        <div class="keyboard-keys">
+          <button class="key" title="Delete" aria-label="Delete" ?disabled=${disabled} @click=${() => this._sendKey("DEL")}>
+            <ha-icon .icon=${"mdi:backspace-outline"}></ha-icon>
+          </button>
+          <button class="key" title="Enter" aria-label="Enter" ?disabled=${disabled} @click=${() => this._sendKey("ENTER")}>
+            <ha-icon .icon=${"mdi:keyboard-return"}></ha-icon>
+          </button>
+          <button class="key" title="Close keyboard" aria-label="Close keyboard" @click=${() => (this._keyboard = undefined)}>
+            <ha-icon .icon=${"mdi:close"}></ha-icon>
+          </button>
+        </div>
+      </div>
+    `;
   }
 
   private async _launch(app: ResolvedApp): Promise<void> {
@@ -168,14 +301,17 @@ export class GoogleTvRemoteCard extends LitElement {
 
   private _renderButton(button: ResolvedButton, extraClass = ""): TemplateResult {
     const needsRemote = !!button.command && !button.service && !button.builtin;
-    const disabled = needsRemote && !this._remoteEntity;
+    const disabled = (needsRemote || !!button.keyboard) && !this._remoteEntity;
+    const row = this._renderingRow;
+    const open = !!button.keyboard && this._keyboard?.mode === button.keyboard && this._keyboard.row === row;
     return html`
       <button
-        class="btn ${extraClass} btn-${button.key}"
+        class="btn ${extraClass} btn-${button.key} ${open ? "active" : ""}"
         title=${button.name}
         aria-label=${button.name}
         ?disabled=${disabled}
-        @click=${() => this._press(button)}
+        aria-expanded=${button.keyboard ? (open ? "true" : "false") : nothing}
+        @click=${() => this._press(button, row)}
       >
         ${button.key === "ok" ? html`<span class="label">OK</span>` : html`<ha-icon .icon=${button.icon}></ha-icon>`}
       </button>
@@ -272,7 +408,13 @@ export class GoogleTvRemoteCard extends LitElement {
     `;
   }
 
-  private _renderRow(row: ResolvedRow): TemplateResult {
+  private _renderRow(row: ResolvedRow, index: number): TemplateResult {
+    this._renderingRow = index;
+    const keyboard = this._keyboard?.row === index ? this._renderKeyboard(this._keyboard.mode) : nothing;
+    return html`${this._renderRowContent(row)}${keyboard}`;
+  }
+
+  private _renderRowContent(row: ResolvedRow): TemplateResult {
     switch (row.type) {
       case "buttons":
         return html`<div class="row">${row.buttons.map((b) => this._renderButton(b))}</div>`;
@@ -345,7 +487,7 @@ export class GoogleTvRemoteCard extends LitElement {
           : html`<div class="warning">
               No remote entity found for ${device.entity}. Set <code>remote_entity</code> in the card config.
             </div>`}
-        <div class="rows">${this._rows.map((row) => this._renderRow(row))}</div>
+        <div class="rows">${this._rows.map((row, i) => this._renderRow(row, i))}</div>
       </ha-card>
     `;
   }
@@ -780,6 +922,83 @@ export class GoogleTvRemoteCard extends LitElement {
     .app:active:not([disabled]) .app-icon {
       transform: scale(0.92);
       transition-duration: 0.08s;
+    }
+    /* Keyboard panel: a text box with delete, enter and close keys. */
+    .keyboard {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 10px;
+      border-radius: 22px;
+      background: var(--gtv-surface);
+    }
+    .keyboard-field {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .keyboard input {
+      flex: 1;
+      min-width: 0;
+      height: 44px;
+      padding: 0 16px;
+      border: none;
+      border-radius: 999px;
+      background: var(--card-background-color, #fff);
+      color: var(--gtv-ink);
+      font: inherit;
+      font-size: 16px; /* 16px stops iOS from zooming in on focus. */
+      outline: none;
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gtv-ink) 12%, transparent);
+    }
+    .keyboard input:focus {
+      box-shadow: inset 0 0 0 2px var(--gtv-accent);
+    }
+    .keyboard-keys {
+      display: flex;
+      justify-content: space-evenly;
+      gap: 8px;
+    }
+    .key {
+      flex: 1;
+      height: 40px;
+      border: none;
+      border-radius: 999px;
+      background: var(--gtv-surface);
+      color: var(--gtv-ink);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      transition: transform 0.25s var(--gtv-ease), background-color 0.2s ease;
+    }
+    .key:hover:not([disabled]) {
+      background: var(--gtv-surface-raised);
+    }
+    .key:active:not([disabled]) {
+      transform: scale(0.94);
+      background: var(--gtv-surface-pressed);
+      transition-duration: 0.08s;
+    }
+    .key:focus-visible {
+      outline: 2px solid var(--gtv-accent);
+      outline-offset: 2px;
+    }
+    .key[disabled] {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+    .key-send {
+      flex: 0 0 44px;
+      height: 44px;
+      background: var(--gtv-accent);
+      color: #fff;
+    }
+    .key-send:hover:not([disabled]),
+    .key-send:active:not([disabled]) {
+      background: var(--gtv-accent);
+      filter: brightness(1.1);
     }
     .warning {
       padding: 0 0 12px;
