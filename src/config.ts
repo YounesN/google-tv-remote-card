@@ -13,7 +13,22 @@ export interface ResolvedButton {
   builtin?: string;
   /** Opens the keyboard panel in this mode instead of sending anything. */
   keyboard?: KeyboardMode;
+  /** Holding the button repeats the tap action. */
+  repeat?: boolean;
+  /** What holding the button does, when it doesn't repeat. */
+  hold?: HoldAction;
 }
+
+/**
+ * A long press: `press` holds `command` down on the TV (Android TV long press),
+ * `command` sends a different key, `service` calls a Home Assistant service.
+ */
+export type HoldAction =
+  | { type: "press"; command: string }
+  | { type: "command"; command: string }
+  | { type: "service"; service: string; data?: Record<string, unknown> };
+
+const SERVICE_RE = /^[a-z0-9_]+\.[a-z0-9_]+$/;
 
 export interface ResolvedApp {
   name: string;
@@ -42,20 +57,47 @@ export const DEFAULT_ROWS: RowConfig[] = [
   { apps: DEFAULT_APPS },
 ];
 
-function resolveButton(ref: ButtonRef, index: number): ResolvedButton {
-  if (typeof ref === "string") {
-    const def = BUTTONS[ref];
-    if (!def) {
-      throw new Error(`Unknown button "${ref}". Valid buttons: ${Object.keys(BUTTONS).join(", ")}`);
-    }
-    return { key: ref, icon: def.icon, name: def.name, command: def.command, builtin: def.action ? ref : undefined, keyboard: def.keyboard };
+/** Resolves a built-in button by name. */
+export function builtinButton(key: string): ResolvedButton {
+  const def = BUTTONS[key];
+  if (!def) {
+    throw new Error(`Unknown button "${key}". Valid buttons: ${Object.keys(BUTTONS).join(", ")}`);
   }
+  let hold: HoldAction | undefined;
+  if (def.hold_command) hold = { type: "press", command: def.hold_command };
+  else if (def.command && !def.repeat) hold = { type: "press", command: def.command };
+  return {
+    key,
+    icon: def.icon,
+    name: def.name,
+    command: def.command,
+    builtin: def.action ? key : undefined,
+    keyboard: def.keyboard,
+    repeat: def.repeat,
+    hold,
+  };
+}
+
+function resolveButton(ref: ButtonRef, index: number): ResolvedButton {
+  if (typeof ref === "string") return builtinButton(ref);
   if (!ref || typeof ref !== "object" || (!ref.command && !ref.service)) {
     throw new Error("A custom button needs either `command` (an Android TV key) or `service`.");
   }
-  if (ref.service && !/^[a-z0-9_]+\.[a-z0-9_]+$/.test(ref.service)) {
+  if (ref.service && !SERVICE_RE.test(ref.service)) {
     throw new Error(`Invalid service "${ref.service}". Use the form domain.service, e.g. script.turn_on.`);
   }
+  if (ref.hold_service && !SERVICE_RE.test(ref.hold_service)) {
+    throw new Error(`Invalid hold_service "${ref.hold_service}". Use the form domain.service, e.g. script.turn_on.`);
+  }
+  if (ref.repeat && (ref.hold_command || ref.hold_service)) {
+    throw new Error("A button can't use both `repeat` and `hold_command`/`hold_service`.");
+  }
+  let hold: HoldAction | undefined;
+  if (ref.repeat) {
+    // Repeating replaces the long press.
+  } else if (ref.hold_service) hold = { type: "service", service: ref.hold_service, data: ref.hold_data };
+  else if (ref.hold_command) hold = { type: "command", command: ref.hold_command };
+  else if (ref.command && !ref.service) hold = { type: "press", command: ref.command };
   return {
     key: `custom-${index}`,
     icon: ref.icon ?? "mdi:gesture-tap-button",
@@ -63,6 +105,8 @@ function resolveButton(ref: ButtonRef, index: number): ResolvedButton {
     command: ref.command,
     service: ref.service,
     data: ref.data,
+    repeat: !!ref.repeat,
+    hold,
   };
 }
 
