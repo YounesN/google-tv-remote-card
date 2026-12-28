@@ -5,7 +5,7 @@ import { BUTTONS, type KeyboardMode } from "./presets";
 import "./editor";
 import type { DeviceConfig, DpadCorner, DpadStyle, HomeAssistant, GoogleTvRemoteCardConfig } from "./types";
 
-export const CARD_VERSION = "0.8.0";
+export const CARD_VERSION = "0.9.0";
 
 console.info(
   `%c GOOGLE-TV-REMOTE-CARD %c v${CARD_VERSION} `,
