@@ -115,7 +115,7 @@ export class GoogleTvRemoteCard extends LitElement {
     this._config = { ...config };
     const saved = this._loadSelection();
     this._selected = saved !== undefined && saved < this._devices.length ? saved : 0;
-    this._dpadStyleOverride = this._loadDpadStyle();
+    this._dpadStyleOverride = this._hasDpadToggle ? this._loadDpadStyle() : undefined;
     this._pendingVolume = undefined;
     this._keyboard = undefined;
     this._releaseButton();
@@ -143,18 +143,25 @@ export class GoogleTvRemoteCard extends LitElement {
     }
   }
 
+  private get _hasDpadToggle(): boolean {
+    return this._rows.some(
+      (r) =>
+        (r.type === "dpad" && (r.toggle || Object.values(r.corners).some((b) => b?.dpadToggle))) ||
+        (r.type === "buttons" && r.buttons.some((b) => b.dpadToggle)),
+    );
+  }
+
   private get _configuredDpadStyle(): DpadStyle {
     const row = this._rows.find((r): r is Extract<ResolvedRow, { type: "dpad" }> => r.type === "dpad");
     return row?.style ?? "clickpad";
   }
 
   private _effectiveDpadStyle(configured: DpadStyle): DpadStyle {
-    return this._dpadStyleOverride ?? configured;
+    return this._hasDpadToggle ? (this._dpadStyleOverride ?? configured) : configured;
   }
 
   private _toggleDpadStyle(configured = this._configuredDpadStyle): void {
     const next: DpadStyle = this._effectiveDpadStyle(configured) === "gesture" ? "clickpad" : "gesture";
-    this._haptic();
     if (this._touch) {
       this._clearHold(this._touch);
       if (this._touch.repeatTimer !== undefined) window.clearTimeout(this._touch.repeatTimer);
