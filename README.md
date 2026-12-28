@@ -198,8 +198,8 @@ Each corner takes any [button name](#buttons) or a [custom button](#custom-butto
 
 Prefer swiping, like the Google TV phone app? Set `style: gesture` and the clickpad becomes a touch surface:
 
-- **Swipe** up, down, left or right to move. A longer swipe moves several steps, one for every 40 pixels or so.
-- **Tap** anywhere for OK.
+- **Swipe** up, down, left or right to move one step. Swipe to an edge and hold to keep moving.
+- **Tap** the center for OK, or tap an edge arrow to step in that direction.
 - **Hold** still for about half a second for a long press of OK (opens the menu for the item you're on).
 - **Swipe to an edge and keep your finger there** to keep moving that way, handy in long lists.
 
