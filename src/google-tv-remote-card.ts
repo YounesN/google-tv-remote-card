@@ -67,7 +67,10 @@ const LONG_PRESS_MS = 550;
 const HOLD_SECS = 1;
 /** Holding this long starts repeating (a swipe on the gesture pad, or a repeat button). */
 const REPEAT_DELAY_MS = 450;
-const REPEAT_MS = 180;
+/** Repeat interval ramps down from REPEAT_START_MS to REPEAT_MIN_MS as the hold continues. */
+const REPEAT_START_MS = 280;
+const REPEAT_MIN_MS = 150;
+const REPEAT_ACCEL_MS = 25;
 /** Gesture commands allowed in flight before fast swipes are dropped. */
 const GESTURE_MAX_PENDING = 4;
 /**
@@ -342,22 +345,29 @@ export class GoogleTvRemoteCard extends LitElement {
     }
   }
 
+  private static _nextRepeatMs(current: number): number {
+    return Math.max(REPEAT_MIN_MS, current - REPEAT_ACCEL_MS);
+  }
+
   /**
    * Sends one repeat and schedules the next. A repeat waits while earlier ones
    * are still on their way, so the TV never falls behind the finger.
    */
-  private _repeat(held: HeldButton): void {
+  private _repeat(held: HeldButton, interval = REPEAT_START_MS): void {
     if (this._held !== held) return;
-    held.timer = window.setTimeout(() => this._repeat(held), REPEAT_MS);
-    if (held.pending >= REPEAT_MAX_PENDING) return;
-    const first = !held.fired;
-    held.fired = true;
-    held.pending++;
-    void this._press(held.button, first).then((ok) => {
-      held.pending--;
-      // One failure is enough: stop instead of showing a toast for every repeat.
-      if (!ok && this._held === held) this._releaseButton();
-    });
+    let next = interval;
+    if (held.pending < REPEAT_MAX_PENDING) {
+      const first = !held.fired;
+      held.fired = true;
+      held.pending++;
+      next = GoogleTvRemoteCard._nextRepeatMs(interval);
+      void this._press(held.button, first).then((ok) => {
+        held.pending--;
+        // One failure is enough: stop instead of showing a toast for every repeat.
+        if (!ok && this._held === held) this._releaseButton();
+      });
+    }
+    held.timer = window.setTimeout(() => this._repeat(held, next), interval);
   }
 
   private _onButtonMove(ev: PointerEvent): void {
@@ -719,13 +729,21 @@ export class GoogleTvRemoteCard extends LitElement {
     touch.repeatTimer = undefined;
     const dir = touch.dir;
     if (!dir) return;
+    let interval = REPEAT_START_MS;
     const tick = (): void => {
       if (this._touch !== touch) return;
-      if (this._atEdge(touch, pad, dir) && this._gesturePending < REPEAT_MAX_PENDING) {
+      if (!this._atEdge(touch, pad, dir)) {
+        interval = REPEAT_START_MS;
+        touch.repeatTimer = window.setTimeout(tick, interval);
+        return;
+      }
+      const delay = interval;
+      if (this._gesturePending < REPEAT_MAX_PENDING) {
         this._gestureSend(GESTURE_KEYS[dir]);
         this._gestureFlash(pad, dir);
+        interval = GoogleTvRemoteCard._nextRepeatMs(interval);
       }
-      touch.repeatTimer = window.setTimeout(tick, REPEAT_MS);
+      touch.repeatTimer = window.setTimeout(tick, delay);
     };
     touch.repeatTimer = window.setTimeout(tick, REPEAT_DELAY_MS);
   }
