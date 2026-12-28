@@ -58,7 +58,7 @@ const GESTURE_NAMES: Record<GestureCommand, string> = {
   DPAD_CENTER: "OK",
 };
 /** Pixels of swipe for one step. */
-const GESTURE_STEP = 40;
+const GESTURE_STEP = 64;
 /** A touch that moves less than this and lifts counts as a tap. */
 const TAP_SLOP = 10;
 /** Holding this long counts as a long press. */
@@ -75,7 +75,7 @@ const GESTURE_MAX_PENDING = 4;
  * so letting go stops right away instead of draining a backlog.
  */
 const REPEAT_MAX_PENDING = 1;
-/** The outer share of the pad that counts as its edge for repeating. */
+/** The outer share of the pad that counts as its edge for tapping and repeating. */
 const GESTURE_EDGE = 0.22;
 
 export class GoogleTvRemoteCard extends LitElement {
@@ -623,18 +623,11 @@ export class GoogleTvRemoteCard extends LitElement {
     touch.lastY = ev.clientY;
     if (distance < GESTURE_STEP) return;
     const dir: GestureDir = horizontal ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up";
-    // One step per GESTURE_STEP pixels, so a long swipe moves several items.
-    const steps = Math.min(Math.floor(distance / GESTURE_STEP), GESTURE_MAX_PENDING);
-    for (let i = 0; i < steps; i++) this._gestureSend(GESTURE_KEYS[dir]);
+    this._gestureSend(GESTURE_KEYS[dir]);
     this._gestureFlash(pad, dir);
-    if (horizontal) {
-      touch.anchorX += Math.sign(dx) * steps * GESTURE_STEP;
-      touch.anchorY = ev.clientY;
-    } else {
-      touch.anchorY += Math.sign(dy) * steps * GESTURE_STEP;
-      touch.anchorX = ev.clientX;
-    }
-    touch.steps += steps;
+    touch.anchorX = ev.clientX;
+    touch.anchorY = ev.clientY;
+    touch.steps += 1;
     touch.dir = dir;
     this._restartRepeat(touch, pad);
   }
@@ -682,14 +675,36 @@ export class GoogleTvRemoteCard extends LitElement {
     return touch;
   }
 
+  /** Returns the direction if (clientX, clientY) falls in an edge band of the pad, or undefined for the center. */
+  private _edgeDir(pad: HTMLElement, clientX: number, clientY: number): GestureDir | undefined {
+    const r = pad.getBoundingClientRect();
+    if (!r.width || !r.height) return undefined;
+    const x = (clientX - r.left) / r.width;
+    const y = (clientY - r.top) / r.height;
+    const edge = 1 - GESTURE_EDGE;
+    const inX = x < GESTURE_EDGE || x > edge;
+    const inY = y < GESTURE_EDGE || y > edge;
+    if (!inX && !inY) return undefined;
+    if (inX && (!inY || Math.abs(x - 0.5) >= Math.abs(y - 0.5))) {
+      return x < 0.5 ? "left" : "right";
+    }
+    return y < 0.5 ? "up" : "down";
+  }
+
   private _onPadUp(ev: PointerEvent): void {
     if (!this._touch || ev.pointerId !== this._touch.id) return;
     const pad = ev.currentTarget as HTMLElement;
     const touch = this._endTouch(pad)!;
     const travel = Math.hypot(ev.clientX - touch.startX, ev.clientY - touch.startY);
     if (!touch.long && touch.steps === 0 && travel <= TAP_SLOP) {
-      this._gestureSend("DPAD_CENTER");
-      this._gestureFlash(pad, "ok");
+      const dir = this._edgeDir(pad, ev.clientX, ev.clientY);
+      if (dir) {
+        this._gestureSend(GESTURE_KEYS[dir]);
+        this._gestureFlash(pad, dir);
+      } else {
+        this._gestureSend("DPAD_CENTER");
+        this._gestureFlash(pad, "ok");
+      }
     }
   }
 
