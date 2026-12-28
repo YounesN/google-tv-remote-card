@@ -207,11 +207,12 @@ Prefer swiping, like the Google TV phone app? Set `style: gesture` and the click
 rows:
   - dpad:
       style: gesture
+      toggle: true
       top_left: back
       top_right: home
 ```
 
-Corner buttons work the same as with the clickpad. With a keyboard, the arrow keys and Enter also work once the touchpad is focused. The style can be picked in the visual editor too.
+Corner buttons work the same as with the clickpad. Add `toggle: true` (or place the `dpad_toggle` button in any row or corner) to show a switch button that flips between clickpad and gesture modes on the fly and remembers the choice per browser. With a keyboard, the arrow keys and Enter also work once the touchpad is focused. The style and toggle can be picked in the visual editor too.
 
 #### Centered apps
 
@@ -254,6 +255,7 @@ rows:
 | `captions` | Subtitles | | `fast_forward` | Fast forward |
 | `up` `down` `left` `right` `ok` | Navigation | | `previous` / `next` | Previous / next track |
 | `keyboard` | Type text, then send it all at once | | `keyboard_live` | Type on the TV letter by letter |
+| `dpad_toggle` | Switch D-pad between clickpad and gesture modes | | | |
 
 #### Holding buttons
 

@@ -69,7 +69,7 @@ export type DpadCorners = Partial<Record<DpadCorner, ButtonRef | false | null>>;
  */
 export type DpadStyle = "clickpad" | "gesture";
 
-export type DpadOptions = DpadCorners & { style?: DpadStyle };
+export type DpadOptions = DpadCorners & { style?: DpadStyle; toggle?: boolean };
 
 /** One TV or streaming box the card can control. */
 export interface DeviceConfig {

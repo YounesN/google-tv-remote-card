@@ -7,7 +7,7 @@ import type { DeviceConfig, DpadCorner, DpadStyle, GoogleTvRemoteCardConfig, Hom
 /** A row as the visual editor sees it. */
 type EditorRow =
   | { type: "buttons"; buttons: string[] }
-  | ({ type: "dpad"; style: DpadStyle } & Record<DpadCorner, string>)
+  | ({ type: "dpad"; style: DpadStyle; toggle: boolean } & Record<DpadCorner, string>)
   | { type: "volume_buttons" }
   | { type: "volume_slider" }
   | { type: "media" }
@@ -27,9 +27,9 @@ const ROW_TYPES: Array<{ value: EditorRow["type"]; label: string }> = [
 /** The editor's value for an empty corner. */
 const NO_BUTTON = "none";
 
-/** A D-pad row with its style and each corner's button name, or "none". */
-function dpadRow(corners: Partial<Record<DpadCorner, string>>, style: DpadStyle = "clickpad"): EditorRow {
-  const row = { type: "dpad", style } as { type: "dpad"; style: DpadStyle } & Record<DpadCorner, string>;
+/** A D-pad row with its style, toggle option, and each corner's button name, or "none". */
+function dpadRow(corners: Partial<Record<DpadCorner, string>>, style: DpadStyle = "clickpad", toggle = false): EditorRow {
+  const row = { type: "dpad", style, toggle } as { type: "dpad"; style: DpadStyle; toggle: boolean } & Record<DpadCorner, string>;
   for (const corner of DPAD_CORNERS) row[corner] = corners[corner] ?? NO_BUTTON;
   return row;
 }
@@ -64,15 +64,15 @@ export function toEditorRow(row: RowConfig): EditorRow {
       if (value === true || value == null) return dpadRow(DEFAULT_DPAD_CORNERS);
       if (typeof value === "object" && !Array.isArray(value)) {
         const corners: Partial<Record<DpadCorner, string>> = {};
-        const { style = "clickpad", ...rest } = value as Record<string, unknown>;
-        const simple = DPAD_STYLES.includes(style as DpadStyle) && Object.entries(rest).every(([corner, ref]) => {
+        const { style = "clickpad", toggle = false, ...rest } = value as Record<string, unknown>;
+        const simple = DPAD_STYLES.includes(style as DpadStyle) && typeof toggle === "boolean" && Object.entries(rest).every(([corner, ref]) => {
           if (!DPAD_CORNERS.includes(corner as DpadCorner)) return false;
           if (ref == null || ref === false) return true;
           if (typeof ref !== "string" || !(ref in BUTTONS || ref === NO_BUTTON)) return false;
           corners[corner as DpadCorner] = ref;
           return true;
         });
-        if (simple) return dpadRow(corners, style as DpadStyle);
+        if (simple) return dpadRow(corners, style as DpadStyle, toggle);
       }
     }
     if ("volume" in row) return { type: row.volume === "slider" ? "volume_slider" : "volume_buttons" };
@@ -92,8 +92,13 @@ export function fromEditorRow(row: EditorRow): RowConfig {
       const corners: Partial<Record<DpadCorner, string>> = {};
       for (const corner of DPAD_CORNERS) if (row[corner] !== NO_BUTTON) corners[corner] = row[corner];
       const gesture = row.style === "gesture";
-      const isDefault = !gesture && JSON.stringify(corners) === JSON.stringify(DEFAULT_DPAD_CORNERS);
-      return isDefault ? "dpad" : { dpad: gesture ? { style: "gesture", ...corners } : corners };
+      const isDefault = !gesture && !row.toggle && JSON.stringify(corners) === JSON.stringify(DEFAULT_DPAD_CORNERS);
+      if (isDefault) return "dpad";
+      const dpad: Record<string, unknown> = {};
+      if (gesture) dpad.style = "gesture";
+      if (row.toggle) dpad.toggle = true;
+      Object.assign(dpad, corners);
+      return { dpad };
     }
     case "volume_buttons":
       return { volume: "buttons" };
@@ -360,6 +365,7 @@ export class GoogleTvRemoteCardEditor extends LitElement {
             },
           },
         },
+        { name: "toggle", selector: { boolean: {} } },
         {
           type: "grid",
           name: "",
@@ -411,6 +417,7 @@ export class GoogleTvRemoteCardEditor extends LitElement {
                   apps: "Apps (in order)",
                   center: "Center the apps",
                   style: "D-pad style",
+                  toggle: "Show style switch button",
                   top_left: "Upper-left corner",
                   top_right: "Upper-right corner",
                   bottom_left: "Lower-left corner",
@@ -430,6 +437,7 @@ export class GoogleTvRemoteCardEditor extends LitElement {
                     dpadRow(
                       Object.fromEntries(DPAD_CORNERS.map((c) => [c, v[c] ?? NO_BUTTON])),
                       v.style === "gesture" ? "gesture" : "clickpad",
+                      !!v.toggle,
                     ),
                   );
                 }
