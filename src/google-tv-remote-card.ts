@@ -623,13 +623,15 @@ export class GoogleTvRemoteCard extends LitElement {
     touch.lastY = ev.clientY;
     if (distance < GESTURE_STEP) return;
     const dir: GestureDir = horizontal ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up";
-    this._gestureSend(GESTURE_KEYS[dir]);
-    this._gestureFlash(pad, dir);
+    if (dir !== touch.dir) {
+      this._gestureSend(GESTURE_KEYS[dir]);
+      this._gestureFlash(pad, dir);
+      touch.steps += 1;
+      touch.dir = dir;
+      this._restartRepeat(touch, pad);
+    }
     touch.anchorX = ev.clientX;
     touch.anchorY = ev.clientY;
-    touch.steps += 1;
-    touch.dir = dir;
-    this._restartRepeat(touch, pad);
   }
 
   /** True when the finger rests near the pad's edge in the swipe's direction. */
@@ -649,12 +651,10 @@ export class GoogleTvRemoteCard extends LitElement {
     if (!dir) return;
     const tick = (): void => {
       if (this._touch !== touch) return;
-      if (!this._atEdge(touch, pad, dir)) {
-        touch.repeatTimer = window.setTimeout(tick, REPEAT_MS);
-        return;
+      if (this._atEdge(touch, pad, dir) && this._gesturePending < REPEAT_MAX_PENDING) {
+        this._gestureSend(GESTURE_KEYS[dir]);
+        this._gestureFlash(pad, dir);
       }
-      this._gestureSend(GESTURE_KEYS[dir]);
-      this._gestureFlash(pad, dir);
       touch.repeatTimer = window.setTimeout(tick, REPEAT_MS);
     };
     touch.repeatTimer = window.setTimeout(tick, REPEAT_DELAY_MS);
