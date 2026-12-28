@@ -68,9 +68,9 @@ const HOLD_SECS = 1;
 /** Holding this long starts repeating (a swipe on the gesture pad, or a repeat button). */
 const REPEAT_DELAY_MS = 450;
 /** Repeat interval ramps down from REPEAT_START_MS to REPEAT_MIN_MS as the hold continues. */
-const REPEAT_START_MS = 260;
-const REPEAT_MIN_MS = 100;
-const REPEAT_ACCEL_MS = 30;
+const REPEAT_START_MS = 280;
+const REPEAT_MIN_MS = 150;
+const REPEAT_ACCEL_MS = 25;
 /** Gesture commands allowed in flight before fast swipes are dropped. */
 const GESTURE_MAX_PENDING = 4;
 /**
